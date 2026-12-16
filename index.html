@@ -60,7 +60,7 @@
         <div class="card-header">
           <div>
             <h2>步驟 1｜匯入實價登錄交易資料與自動清洗</h2>
-            <p class="card-desc">支援單一 <code>.xls / .xlsx</code>（內含「案件列表」「土地」「建物」「車位」工作表）或複選多個 <code>.csv</code> 檔；自動略過實登表頭標題列並依 <code>編號 ↔ 序號</code> 關聯四表，面積與單價已固定採<strong>「建物明細表為主（缺表自動備援）＋ 算術平均」</strong>單一標準算法。</p>
+            <p class="card-desc">支援單一 <code>.xls / .xlsx</code>（內含「案件列表」「土地」「建物」「車位」工作表）或複選多個 <code>.csv</code> 檔。</p>
           </div>
           <div class="kpi-mini-row" id="step1QuickStats"></div>
         </div>
@@ -108,8 +108,8 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h3>實價登錄清洗預覽（新版含車位分流 × 建物明細表純化還原）</h3>
-            <p class="card-desc">分流依「含車位整筆買賣總價」判定；純建物面積以建物明細表「-1 專有 ＋ (-2 共有 − 車位)」優先計算，若無建物明細表則自動退回案件列表扣車備援。</p>
+            <h3>實價登錄清洗預覽</h3>
+            <p class="card-desc">分流依「含車位整筆買賣總價」判定；純建物面積以建物明細表「-1 專有 ＋ (-2 共有 − 車位)」優先計算。</p>
           </div>
           <button class="btn btn-primary" data-goto="2" type="button">下一步：填寫 591 / 樂居規格 →</button>
         </div>
