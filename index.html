@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FGR 建案分析表產出系統</title>
+  <title>2026-FGR-PUAS｜建案房型分析系統</title>
   <link rel="stylesheet" href="style.css" />
   <!-- SheetJS：支援 .xlsx 匯入與多工作表 .xlsx 匯出 -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -12,8 +12,8 @@
   <header class="app-header">
     <div class="header-inner">
       <div class="brand-block">
-        <span class="brand-badge">FGR QUANTITATIVE ANALYTICS</span>
-        <h1>建案分析表產出系統</h1>
+        <span class="brand-badge">2026-FGR-PUAS｜PROJECT UNIT-TYPE ANALYSIS SYSTEM</span>
+        <h1>建案房型分析系統</h1>
         <p class="subtitle">實價登錄資料純化清洗（建物明細主基準）× 591 / 樂居規格彙整 × 統一格式分析表輸出</p>
       </div>
       <div class="header-actions">
@@ -60,7 +60,7 @@
         <div class="card-header">
           <div>
             <h2>步驟 1｜匯入實價登錄交易資料與自動清洗</h2>
-            <p class="card-desc">支援單一 <code>.xlsx</code>（內含「案件列表」「建物」「車位」「土地」工作表）或複選多個 <code>.csv</code> 檔；面積與純單價預設<strong>以建物明細表（-1 專有 ＋ -2 共有扣車位）為主</strong>。</p>
+            <p class="card-desc">支援單一 <code>.xls / .xlsx</code>（內含「案件列表」「土地」「建物」「車位」工作表）或複選多個 <code>.csv</code> 檔；自動略過實登表頭標題列並依 <code>編號 ↔ 序號</code> 關聯四表，面積預設<strong>以建物明細表為主</strong>。</p>
           </div>
           <div class="kpi-mini-row" id="step1QuickStats"></div>
         </div>
@@ -432,7 +432,7 @@
   </main>
 
   <footer class="app-footer no-print">
-    <span>FGR 建案分析表產出系統｜純前端本地運算，不上傳任何實價登錄資料至外部伺服器</span>
+    <span>2026-FGR-PUAS 建案房型分析系統｜純前端本地運算，不上傳任何實價登錄資料至外部伺服器</span>
   </footer>
 
   <script src="script.js"></script>

@@ -1,5 +1,5 @@
 // =========================================================================
-// FGR 建案分析表產出系統 - 核心邏輯腳本 (script.js)
+// 2026-FGR-PUAS 建案房型分析系統 - 核心邏輯腳本 (script.js)
 // 規範對齊：
 //   1. 新版高價住宅分流（115.9.18 央行標準：以含車位整筆買賣總價判定）
 //   2. 面積換算以「建物明細表（-1 專有 + -2 共有扣車位）」為主基準
@@ -158,17 +158,94 @@ function getField(row, candidates) {
 }
 
 // =========================================================================
-// 2. 檔案匯入（.xlsx / .csv 自動識別四表，支援 UTF-8 與 Big5）
+// 2. 檔案匯入（.xls / .xlsx / .csv 自動識別四表與智慧表頭列偵測）
 // =========================================================================
 
+function normalizeHeaderCell(val) {
+  return String(val ?? "").replace(/[\s\u3000]+/g, "").trim();
+}
+
+function normalizeCaseId(rawVal) {
+  const s = String(rawVal ?? "").replace(/[\s\u3000]+/g, "").trim();
+  if (!s) return "";
+  // 拆出連字號前主鍵（支援半形 -、全形 －、底線 _），例如 "01-1" -> "1"、"1－2" -> "1"
+  const prefix = s.split(/[-－–—_]/)[0].trim();
+  if (/^\d+$/.test(prefix)) return String(parseInt(prefix, 10));
+  return prefix;
+}
+
+function splitSeqParts(rawSeq) {
+  const s = String(rawSeq ?? "").replace(/[\s\u3000]+/g, "").trim();
+  if (!s) return { id: "", sub: "1" };
+  const parts = s.split(/[-－–—_]/);
+  const id = normalizeCaseId(parts[0]);
+  const subRaw = (parts[1] || "1").trim();
+  const sub = /^\d+$/.test(subRaw) ? String(parseInt(subRaw, 10)) : subRaw;
+  return { id, sub };
+}
+
 function detectSheetRole(name, headers) {
-  const n = (name || "").toLowerCase();
-  const h = (headers || []).join("|");
-  if (n.includes("案件列表") || h.includes("棟及號") || h.includes("總價(萬元)")) return "cases";
-  if (n.includes("車位") || h.includes("車位類別") || h.includes("車位面積")) return "park";
-  if (n.includes("建物") || h.includes("建物交易面積") || h.includes("建物分層")) return "bldg";
-  if (n.includes("土地") || h.includes("土地位置") || h.includes("土地交易面積")) return "land";
+  const n = normalizeHeaderCell(name).toLowerCase();
+  const h = (headers || []).map(normalizeHeaderCell).join("|");
+  if (h.includes("棟及號") || h.includes("總價(萬元)") || (h.includes("編號") && h.includes("交易日期"))) return "cases";
+  if (h.includes("車位類別") || h.includes("車位面積") || h.includes("車位價格")) return "park";
+  if (h.includes("建物交易面積") || h.includes("建物分層") || h.includes("建物面積")) return "bldg";
+  if (h.includes("土地位置") || h.includes("土地交易面積") || h.includes("使用分區")) return "land";
+  if (n.includes("案件列表")) return "cases";
+  if (n.includes("車位")) return "park";
+  if (n.includes("建物")) return "bldg";
+  if (n.includes("土地")) return "land";
   return null;
+}
+
+function parseWorksheetSmart(ws, sourceName) {
+  // 以二維陣列讀取（raw: false 保留 115/09/07 與 1-1 原始文字），自動搜尋真正表頭列（略過內政部實登第 1 列查詢摘要橫幅）
+  const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+  if (!matrix.length) return null;
+
+  let headerRowIdx = -1;
+  let detectedRole = null;
+  const maxScan = Math.min(15, matrix.length);
+
+  for (let r = 0; r < maxScan; r++) {
+    const rowCells = (matrix[r] || []).map(normalizeHeaderCell);
+    if (!rowCells.some(Boolean)) continue;
+    const role = detectSheetRole(sourceName, rowCells);
+    const hasKeyCol = rowCells.includes("編號") || rowCells.includes("序號");
+    if (role && hasKeyCol) {
+      headerRowIdx = r;
+      detectedRole = role;
+      break;
+    }
+  }
+
+  // 若前 15 列未命中明顯關鍵字，退回第 0 列嘗試辨識
+  if (headerRowIdx === -1) {
+    headerRowIdx = 0;
+    detectedRole = detectSheetRole(sourceName, (matrix[0] || []).map(normalizeHeaderCell));
+  }
+  if (!detectedRole) return null;
+
+  const headers = (matrix[headerRowIdx] || []).map((cell, idx) => {
+    const clean = normalizeHeaderCell(cell);
+    return clean || `__COL_${idx}`;
+  });
+
+  const rows = [];
+  for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+    const arr = matrix[r] || [];
+    if (!arr.some(v => String(v ?? "").trim() !== "")) continue;
+    const obj = {};
+    headers.forEach((h, idx) => {
+      obj[h] = arr[idx] !== undefined ? String(arr[idx]).trim() : "";
+    });
+    // 略過重複表頭列或無效彙總列
+    const keyVal = obj["編號"] || obj["序號"] || "";
+    if (keyVal === "編號" || keyVal === "序號") continue;
+    rows.push(obj);
+  }
+
+  return { role: detectedRole, rows, headerRowIdx };
 }
 
 async function handleFiles(fileList) {
@@ -181,14 +258,12 @@ async function handleFiles(fileList) {
     if (ext === "xlsx" || ext === "xls") {
       const wb = XLSX.read(buf, { type: "array" });
       wb.SheetNames.forEach(sheetName => {
-        const ws = wb.Sheets[sheetName];
-        const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
-        if (!rows.length) return;
-        const role = detectSheetRole(sheetName, Object.keys(rows[0]));
-        if (role) {
-          state.rawSheets[role] = rows;
-          if (!state.loadedFiles.includes(`${file.name} [${sheetName}]`)) {
-            state.loadedFiles.push(`${file.name} [${sheetName}]`);
+        const parsed = parseWorksheetSmart(wb.Sheets[sheetName], sheetName);
+        if (parsed && parsed.rows.length) {
+          state.rawSheets[parsed.role] = parsed.rows;
+          const tag = `${file.name} [${sheetName}]`;
+          if (!state.loadedFiles.includes(tag)) {
+            state.loadedFiles.push(tag);
           }
         }
       });
@@ -198,15 +273,11 @@ async function handleFiles(fileList) {
         try { text = new TextDecoder("big5").decode(buf); } catch (_) {}
       }
       const wb = XLSX.read(text, { type: "string" });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
-      if (rows.length) {
-        const role = detectSheetRole(file.name, Object.keys(rows[0]));
-        if (role) {
-          state.rawSheets[role] = rows;
-          if (!state.loadedFiles.includes(file.name)) {
-            state.loadedFiles.push(file.name);
-          }
+      const parsed = parseWorksheetSmart(wb.Sheets[wb.SheetNames[0]], file.name);
+      if (parsed && parsed.rows.length) {
+        state.rawSheets[parsed.role] = parsed.rows;
+        if (!state.loadedFiles.includes(file.name)) {
+          state.loadedFiles.push(file.name);
         }
       }
     }
@@ -224,7 +295,7 @@ function renderFileTags() {
 }
 
 // =========================================================================
-// 3. FGR 實價登錄 12 項清洗引擎（建物明細表為主 + 新版含車位分流）
+// 3. FGR 實價登錄 12 項清洗引擎（四表主鍵關聯 + 建物明細表為主 + 新版含車位分流）
 // =========================================================================
 
 function isUsingBldgPrimary(method) {
@@ -233,6 +304,7 @@ function isUsingBldgPrimary(method) {
 
 function runDataCleaning(autoInitUnits = false) {
   const cases = state.rawSheets.cases || [];
+  const land = state.rawSheets.land || [];
   const bldg = state.rawSheets.bldg || [];
   const park = state.rawSheets.park || [];
 
@@ -241,11 +313,23 @@ function runDataCleaning(autoInitUnits = false) {
   const excludeCancel = document.getElementById("chkExcludeCancel").checked;
   const excludeCommercial = document.getElementById("chkExcludeCommercial").checked;
 
-  // 彙總車位明細（依序號前綴，如 5-1 對應編號 5）
+  // 關聯 1：彙總土地明細（案件列表「編號」 ↔ 土地表「序號」前綴，如 1-1 ~ 1-8）
+  const landMap = {};
+  land.forEach(row => {
+    const { id } = splitSeqParts(getField(row, ["序號", "編號"]));
+    if (!id) return;
+    if (!landMap[id]) landMap[id] = { area: 0, count: 0, zones: [] };
+    const area = parseNumber(getField(row, ["土地交易面積", "土地面積"]));
+    const zone = String(getField(row, ["使用分區或編定", "使用分區"])).trim();
+    landMap[id].area += area;
+    landMap[id].count += 1;
+    if (zone && !landMap[id].zones.includes(zone)) landMap[id].zones.push(zone);
+  });
+
+  // 關聯 2：彙總車位明細（案件列表「編號」 ↔ 車位表「序號」前綴，如 5-1 對應編號 5）
   const parkMap = {};
   park.forEach(row => {
-    const seq = String(getField(row, ["序號"])).trim();
-    const id = seq.split("-")[0];
+    const { id } = splitSeqParts(getField(row, ["序號", "編號"]));
     if (!id) return;
     if (!parkMap[id]) parkMap[id] = { area: 0, priceWan: 0, count: 0, floors: [], types: [] };
     const area = parseNumber(getField(row, ["車位面積"]));
@@ -260,25 +344,25 @@ function runDataCleaning(autoInitUnits = false) {
     if (tp) parkMap[id].types.push(tp);
   });
 
-  // 彙總建物明細（-1 為專有面積，其餘為權狀共有面積含車位）
+  // 關聯 3：彙總建物明細（案件列表「編號」 ↔ 建物表「序號」前綴；-1 為專有面積，-2 以上為共有面積含車位）
   const bldgMap = {};
   bldg.forEach(row => {
-    const seq = String(getField(row, ["序號"])).trim();
-    const parts = seq.split("-");
-    const id = parts[0];
-    const sub = parts[1] || "1";
+    const { id, sub } = splitSeqParts(getField(row, ["序號", "編號"]));
     if (!id) return;
-    if (!bldgMap[id]) bldgMap[id] = { privArea: 0, pubAreaRaw: 0 };
-    const area = parseNumber(getField(row, ["建物交易面積"]));
+    if (!bldgMap[id]) bldgMap[id] = { privArea: 0, pubAreaRaw: 0, count: 0 };
+    const area = parseNumber(getField(row, ["建物交易面積", "建物面積"]));
     if (sub === "1") bldgMap[id].privArea += area;
     else bldgMap[id].pubAreaRaw += area;
+    bldgMap[id].count += 1;
   });
 
   const cleaned = [];
   const detectedProjectNames = new Set();
 
   cases.forEach(row => {
-    const id = String(getField(row, ["編號"])).trim();
+    const rawId = String(getField(row, ["編號", "序號"])).trim();
+    const id = normalizeCaseId(rawId);
+    if (!id) return;
     const projName = String(getField(row, ["建案名稱"])).trim();
     if (projName) detectedProjectNames.add(projName);
 
@@ -296,6 +380,7 @@ function runDataCleaning(autoInitUnits = false) {
     const cancelInfo = String(getField(row, ["解約情形"])).trim();
     const remark = String(getField(row, ["備註"])).trim();
 
+    const lInfo = landMap[id] || null;
     const pInfo = parkMap[id] || { area: 0, priceWan: 0, count: 0, floors: [], types: [] };
     const bInfo = bldgMap[id] || null;
 
@@ -350,6 +435,9 @@ function runDataCleaning(autoInitUnits = false) {
       parkArea,
       parkCount: pInfo.count,
       parkFloors: [...new Set(pInfo.floors)].join("/"),
+      hasLandDetail: Boolean(lInfo),
+      landArea: lInfo ? Number(lInfo.area.toFixed(2)) : 0,
+      landCount: lInfo ? lInfo.count : 0,
       hasBldgDetail,
       privArea: bInfo ? bInfo.privArea : 0,
       purePubArea,
@@ -407,10 +495,12 @@ function renderCleanedPreview() {
   const excluded = state.cleanedTx.filter(t => t.excluded);
   const withPark = valid.filter(t => t.parkPrice > 0 || t.parkArea > 0);
   const withBldg = valid.filter(t => t.hasBldgDetail);
+  const withLand = valid.filter(t => t.hasLandDetail);
 
   statsBox.innerHTML = `
     <span class="badge badge-ok">有效住宅 ${valid.length} 筆</span>
-    <span class="badge ${withBldg.length === valid.length ? "badge-ok" : "badge-warn"}">建物明細關聯 ${withBldg.length}/${valid.length}</span>
+    <span class="badge ${withBldg.length === valid.length ? "badge-ok" : "badge-warn"}">建物關聯 ${withBldg.length}/${valid.length}</span>
+    <span class="badge ${withLand.length === valid.length ? "badge-ok" : "badge-warn"}">土地關聯 ${withLand.length}/${valid.length}</span>
     <span class="badge badge-err">已剔除 ${excluded.length} 筆</span>
     <span class="badge badge-caramel">含車位 ${withPark.length} 筆</span>
   `;
@@ -1244,7 +1334,8 @@ function exportCsvUnit() {
 function exportProjectJson() {
   syncMetaFromInputs();
   const payload = {
-    version: "1.1",
+    system: "2026-FGR-PUAS",
+    version: "1.2",
     exportedAt: new Date().toISOString(),
     rawSheets: state.rawSheets,
     projectMeta: state.projectMeta,
