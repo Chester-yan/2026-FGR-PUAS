@@ -298,10 +298,6 @@ function renderFileTags() {
 // 3. FGR 實價登錄 12 項清洗引擎（四表主鍵關聯 + 建物明細表為主 + 新版含車位分流）
 // =========================================================================
 
-function isUsingBldgPrimary(method) {
-  return method === "simple_bldg" || method === "weighted_bldg";
-}
-
 function runDataCleaning(autoInitUnits = false) {
   const cases = state.rawSheets.cases || [];
   const land = state.rawSheets.land || [];
@@ -482,8 +478,6 @@ function runDataCleaning(autoInitUnits = false) {
 function renderCleanedPreview() {
   const tbody = document.querySelector("#cleanedPreviewTable tbody");
   const statsBox = document.getElementById("step1QuickStats");
-  const method = document.getElementById("unitPriceMethod").value;
-  const useBldg = isUsingBldgPrimary(method);
 
   if (!state.cleanedTx.length) {
     tbody.innerHTML = `<tr><td colspan="14" class="empty-cell">尚未匯入實價登錄資料，請上傳檔案或點擊右上角「載入新濠信義範例驗證」。</td></tr>`;
@@ -506,8 +500,8 @@ function renderCleanedPreview() {
   `;
 
   tbody.innerHTML = state.cleanedTx.map(t => {
-    const areaUsed = useBldg ? t.pureAreaBldg : t.pureAreaList;
-    const unitUsed = useBldg ? t.pureUnitPriceBldg : t.pureUnitPriceList;
+    const areaUsed = t.pureAreaBldg;
+    const unitUsed = t.pureUnitPriceBldg;
     const statusBadge = t.excluded
       ? `<span class="badge badge-err">${escapeHtml(t.excludeReason)}</span>`
       : `<span class="badge badge-ok">有效</span>`;
@@ -667,8 +661,6 @@ function parse591LejuText(text) {
 
 function autoBuildUnitConfigsFromTx() {
   const valid = state.cleanedTx.filter(t => !t.excluded);
-  const method = document.getElementById("unitPriceMethod").value;
-  const useBldg = isUsingBldgPrimary(method);
 
   const byCode = {};
   valid.forEach(t => {
@@ -678,8 +670,8 @@ function autoBuildUnitConfigsFromTx() {
 
   state.unitConfigs = Object.entries(byCode)
     .sort((a, b) => {
-      const avgA = a[1].reduce((s, x) => s + (useBldg ? x.pureAreaBldg : x.pureAreaList), 0) / a[1].length;
-      const avgB = b[1].reduce((s, x) => s + (useBldg ? x.pureAreaBldg : x.pureAreaList), 0) / b[1].length;
+      const avgA = a[1].reduce((s, x) => s + x.pureAreaBldg, 0) / a[1].length;
+      const avgB = b[1].reduce((s, x) => s + x.pureAreaBldg, 0) / b[1].length;
       return avgA - avgB;
     })
     .map(([code, list]) => {
@@ -846,23 +838,18 @@ function calculateSalesMonths(validTx) {
   return { months, days, note, firstTxDt, lastTxDt, startDt, cutoffDt };
 }
 
-function calcAvgUnitPrice(txList, method) {
+// 固定單一標準算法：建物明細表為主（缺表自動備援）＋ 算術平均
+function calcAvgUnitPrice(txList) {
   if (!txList.length) return null;
-  if (method === "weighted_bldg") {
-    const sumP = txList.reduce((s, t) => s + t.purePrice, 0);
-    const sumA = txList.reduce((s, t) => s + t.pureAreaBldg, 0);
-    return sumA > 0 ? sumP / sumA : null;
-  }
-  if (method === "weighted_list") {
-    const sumP = txList.reduce((s, t) => s + t.purePrice, 0);
-    const sumA = txList.reduce((s, t) => s + t.pureAreaList, 0);
-    return sumA > 0 ? sumP / sumA : null;
-  }
-  if (method === "simple_list") {
-    return txList.reduce((s, t) => s + t.pureUnitPriceList, 0) / txList.length;
-  }
-  // 預設：simple_bldg（以建物明細表純建物面積為主）
   return txList.reduce((s, t) => s + t.pureUnitPriceBldg, 0) / txList.length;
+}
+
+// 備查用面積加權均價（僅供KPI副標與註記參考）
+function calcWeightedUnitPriceRef(txList) {
+  if (!txList.length) return null;
+  const sumP = txList.reduce((s, t) => s + t.purePrice, 0);
+  const sumA = txList.reduce((s, t) => s + t.pureAreaBldg, 0);
+  return sumA > 0 ? sumP / sumA : null;
 }
 
 function buildAutoRemark(u, matched, supply) {
@@ -884,8 +871,6 @@ function computeAndRenderReport() {
   syncMetaFromInputs();
 
   const validTx = state.cleanedTx.filter(t => !t.excluded);
-  const method = document.getElementById("unitPriceMethod").value;
-  const useBldg = isUsingBldgPrimary(method);
   const strictAreaCheck = document.getElementById("chkStrictAreaCheck").checked;
   const threshold = parseNumber(document.getElementById("cityThreshold").value) || 7000;
   const { months, note: monthNote, firstTxDt, lastTxDt, startDt } = calculateSalesMonths(validTx);
@@ -898,7 +883,7 @@ function computeAndRenderReport() {
   const audits = [];
   let hasHardError = false;
 
-  if (validTx.length > 0 && useBldg) {
+  if (validTx.length > 0) {
     const missingBldg = validTx.filter(t => !t.hasBldgDetail);
     if (missingBldg.length > 0) {
       audits.push(`【缺少建物明細表】有 ${missingBldg.length} 筆交易未關聯到「建物」明細工作表，已暫以「案件列表總面積 − 車位面積」備援計算；請確認匯入檔已勾選「列表 + 明細」。`);
@@ -916,7 +901,7 @@ function computeAndRenderReport() {
     if (abnormalDiffTx.length) {
       hasHardError = true;
       audits.push(`【面積異常誤差警示】有 ${abnormalDiffTx.length} 筆交易之建物明細表與案件列表面積差大於 0.01 坪（編號：${abnormalDiffTx.map(t => t.id).join("、")}），請複查車位與共有面積拆分。`);
-    } else if (roundingDiffTx.length && useBldg) {
+    } else if (roundingDiffTx.length) {
       audits.push(`【建物明細主基準套用】偵測到 ${roundingDiffTx.length} 筆交易與案件列表存在 ±0.01 坪平方公尺換算尾差（編號：${roundingDiffTx.map(t => t.id).join("、")}），系統已依規範全面採「建物明細表」為主基準精算純建物面積與單價。`);
     }
   }
@@ -950,7 +935,7 @@ function computeAndRenderReport() {
     let areaText = u.areaOverride ? u.areaOverride.trim() : "";
     if (!areaText) {
       if (matched.length) {
-        const areas = matched.map(t => useBldg ? t.pureAreaBldg : t.pureAreaList);
+        const areas = matched.map(t => t.pureAreaBldg);
         const minA = Math.min(...areas);
         const maxA = Math.max(...areas);
         areaText = Math.abs(maxA - minA) < 0.005
@@ -961,7 +946,7 @@ function computeAndRenderReport() {
       }
     }
 
-    const avgUnit = calcAvgUnitPrice(matched, method);
+    const avgUnit = calcAvgUnitPrice(matched);
     const prices = matched.map(t => t.purePrice);
     let priceRangeText = "—";
     if (prices.length) {
@@ -1024,15 +1009,15 @@ function computeAndRenderReport() {
   const totalSoldRate = totalUnits > 0 ? totalSold / totalUnits : 0;
   const totalMonthlyUnits = months > 0 ? totalSold / months : 0;
   const totalDepletSpeed = months > 0 ? totalSoldRate / months : 0;
-  const overallAvgUnit = calcAvgUnitPrice(validTx, method);
-  const weightedAvgUnit = calcAvgUnitPrice(validTx, useBldg ? "weighted_bldg" : "weighted_list");
+  const overallAvgUnit = calcAvgUnitPrice(validTx);
+  const weightedAvgUnit = calcWeightedUnitPriceRef(validTx);
 
   const allPurePrices = validTx.map(t => t.purePrice);
   const overallPriceRange = allPurePrices.length
     ? `${formatInt(Math.min(...allPurePrices))} ～ ${formatInt(Math.max(...allPurePrices))} 萬`
     : "—";
 
-  const allPureAreas = validTx.map(t => useBldg ? t.pureAreaBldg : t.pureAreaList);
+  const allPureAreas = validTx.map(t => t.pureAreaBldg);
   const overallAreaRange = allPureAreas.length
     ? `${formatDec(Math.min(...allPureAreas))} ～ ${formatDec(Math.max(...allPureAreas))} 坪`
     : "—";
@@ -1077,8 +1062,7 @@ function computeAndRenderReport() {
       overallAreaRange,
       segmentLabel,
       firstTxDt,
-      lastTxDt,
-      useBldg
+      lastTxDt
     }
   };
 
@@ -1126,7 +1110,7 @@ function renderReportTables() {
       <div class="kpi-sub">去化速度 ${(t.totalDepletSpeed * 100).toFixed(2)}% / 月</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">純房屋均價（${t.useBldg ? "建物明細主" : "列表備援"}）</div>
+      <div class="kpi-label">純房屋均價（建物明細＋算術平均）</div>
       <div class="kpi-value">${t.overallAvgUnit !== null ? t.overallAvgUnit.toFixed(2) : "—"} 萬/坪</div>
       <div class="kpi-sub">加權均價 ${t.weightedAvgUnit !== null ? t.weightedAvgUnit.toFixed(2) : "—"} 萬/坪</div>
     </div>
@@ -1195,7 +1179,7 @@ function renderReportTables() {
   unitBody.innerHTML = rowsHtml + totalRowHtml;
 
   document.getElementById("reportFootnote").textContent =
-    `口徑註記：${t.monthNote}｜高價住宅分流依新版 115.9.18 央行標準（含車位總價判定）｜純建物面積依「${t.useBldg ? "建物明細表 (-1 專有 + -2 共有扣車位)" : "案件列表扣車位備援"}」精算｜有效實登交易期間：${formatRocDateShort(t.firstTxDt)} ～ ${formatRocDateShort(t.lastTxDt)}｜比較表「全案去化速度」對應實質月銷速（戶/月），全案百分比去化速度為 ${(t.totalDepletSpeed * 100).toFixed(2)}% / 月。`;
+    `口徑註記：${t.monthNote}｜高價住宅分流依新版 115.9.18 央行標準（含車位總價判定）｜單價與面積固定採「建物明細表為主（缺表自動備援）＋ 算術平均」單一標準算法｜有效實登交易期間：${formatRocDateShort(t.firstTxDt)} ～ ${formatRocDateShort(t.lastTxDt)}｜比較表「全案去化速度」對應實質月銷速（戶/月），全案百分比去化速度為 ${(t.totalDepletSpeed * 100).toFixed(2)}% / 月。`;
 
   // 表 3：稽核附表
   const auditBody = document.querySelector("#outputAuditTable tbody");
@@ -1215,7 +1199,7 @@ function renderReportTables() {
       <td class="num"><strong>${formatDec(tx.pureAreaBldg)}</strong></td>
       <td class="num">${formatDec(tx.pureAreaList)}</td>
       <td class="num">${formatDec(tx.areaDiff)}</td>
-      <td class="num"><strong>${formatDec(t.useBldg ? tx.pureUnitPriceBldg : tx.pureUnitPriceList)}</strong></td>
+      <td class="num"><strong>${formatDec(tx.pureUnitPriceBldg)}</strong></td>
       <td>${escapeHtml(tx.segment)}</td>
       <td>${escapeHtml(tx.remark || "—")}</td>
     </tr>
@@ -1286,12 +1270,11 @@ function exportExcelReport() {
     "建物明細純面積(坪)", "案件列表純面積(坪)", "面積差(坪)",
     "純房屋單價(萬/坪)", "新版分流", "備註"
   ];
-  const useBldg = c.totals.useBldg;
   const ws3Rows = state.cleanedTx.map(t => [
     t.id, t.excluded ? t.excludeReason : "有效", t.dongHao, t.unitCode, t.txDateStr,
     t.totalPrice, t.parkPrice, t.parkArea, t.purePrice,
     Number(t.pureAreaBldg.toFixed(2)), Number(t.pureAreaList.toFixed(2)), Number(t.areaDiff.toFixed(2)),
-    Number((useBldg ? t.pureUnitPriceBldg : t.pureUnitPriceList).toFixed(2)), t.segment, t.remark
+    Number(t.pureUnitPriceBldg.toFixed(2)), t.segment, t.remark
   ]);
   const ws3 = XLSX.utils.aoa_to_sheet([auditHeaders, ...ws3Rows]);
   XLSX.utils.book_append_sheet(wb, ws3, "實登清洗明細");
@@ -1583,7 +1566,7 @@ function initEvents() {
 
   // 清洗選項即時聯動
   [
-    "filterProjectName", "cityThreshold", "unitPriceMethod",
+    "filterProjectName", "cityThreshold",
     "chkExcludeCancel", "chkExcludeCommercial", "chkStrictAreaCheck"
   ].forEach(id => {
     document.getElementById(id).addEventListener("change", () => runDataCleaning(false));

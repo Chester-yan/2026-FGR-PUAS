@@ -60,7 +60,7 @@
         <div class="card-header">
           <div>
             <h2>步驟 1｜匯入實價登錄交易資料與自動清洗</h2>
-            <p class="card-desc">支援單一 <code>.xls / .xlsx</code>（內含「案件列表」「土地」「建物」「車位」工作表）或複選多個 <code>.csv</code> 檔；自動略過實登表頭標題列並依 <code>編號 ↔ 序號</code> 關聯四表，面積預設<strong>以建物明細表為主</strong>。</p>
+            <p class="card-desc">支援單一 <code>.xls / .xlsx</code>（內含「案件列表」「土地」「建物」「車位」工作表）或複選多個 <code>.csv</code> 檔；自動略過實登表頭標題列並依 <code>編號 ↔ 序號</code> 關聯四表，面積與單價已固定採<strong>「建物明細表為主（缺表自動備援）＋ 算術平均」</strong>單一標準算法。</p>
           </div>
           <div class="kpi-mini-row" id="step1QuickStats"></div>
         </div>
@@ -74,7 +74,7 @@
           <div id="loadedFileTags" class="file-tag-list"></div>
         </div>
 
-        <div class="grid-3 mt-16">
+        <div class="grid-2 mt-16">
           <div class="form-group">
             <label for="filterProjectName">建案名稱篩選（防姊妹案混入）</label>
             <input id="filterProjectName" type="text" placeholder="自動帶入，可留空或手動輸入關鍵字" />
@@ -85,15 +85,6 @@
               <option value="7000" selected>台北市（含車位 ≥ 7,000 萬為豪宅）</option>
               <option value="6000">新北市（含車位 ≥ 6,000 萬為豪宅）</option>
               <option value="4000">其他縣市（含車位 ≥ 4,000 萬為豪宅）</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="unitPriceMethod">面積基準與成交單價口徑</label>
-            <select id="unitPriceMethod">
-              <option value="simple_bldg" selected>建物明細表為主｜算術平均（預設）</option>
-              <option value="weighted_bldg">建物明細表為主｜面積加權平均</option>
-              <option value="simple_list">案件列表備援｜算術平均</option>
-              <option value="weighted_list">案件列表備援｜面積加權平均</option>
             </select>
           </div>
         </div>
