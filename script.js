@@ -16,6 +16,7 @@ const state = {
   },
   loadedFiles: [],
   cleanedTx: [],
+  unitAudit: { priceUnit: "—", areaUnit: "—", isOptimalUnit: true },
   projectMeta: {
     projName: "",
     reportDate: new Date().toISOString().slice(0, 10),
@@ -147,14 +148,59 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function getField(row, candidates) {
+const SQM_TO_PING = 0.3025; // 台灣地政法定換算：1 平方公尺 (M²) = 0.3025 坪
+
+function getFieldWithHeader(row, candidates) {
   const keys = Object.keys(row);
   for (const cand of candidates) {
-    if (row[cand] !== undefined) return row[cand];
-    const found = keys.find(k => k.replace(/\s+/g, "") === cand.replace(/\s+/g, ""));
-    if (found) return row[found];
+    if (row[cand] !== undefined) return { value: row[cand], header: cand };
+    const normCand = cand.replace(/\s+/g, "");
+    const found = keys.find(k => k.replace(/\s+/g, "") === normCand);
+    if (found) return { value: row[found], header: found };
   }
-  return "";
+  return { value: "", header: "" };
+}
+
+function getField(row, candidates) {
+  return getFieldWithHeader(row, candidates).value;
+}
+
+// 自動辨識金額單位（元 / 萬元），統一換算為「萬元」
+function parsePriceToWan(val, headerName = "", yuanThreshold = 100000) {
+  const num = parseNumber(val);
+  if (!num) return { wan: 0, unit: null };
+  const h = String(headerName ?? "").replace(/[\s\u3000]+/g, "");
+  const s = String(val ?? "").trim();
+
+  if (h.includes("萬") || s.includes("萬")) {
+    return { wan: num, unit: "萬元" };
+  }
+  if (h.includes("元") || s.includes("元")) {
+    return { wan: num / 10000, unit: "元" };
+  }
+  if (num >= yuanThreshold) {
+    return { wan: num / 10000, unit: "元" };
+  }
+  return { wan: num, unit: "萬元" };
+}
+
+// 自動辨識面積單位（M² / 平方公尺 / ㎡ / 坪），統一換算為「坪」
+function parseAreaToPing(val, headerName = "", defaultUnit = null) {
+  const num = parseNumber(val);
+  if (!num) return { ping: 0, rawArea: 0, unit: null };
+  const h = String(headerName ?? "").replace(/[\s\u3000]+/g, "").toLowerCase();
+  const s = String(val ?? "").trim().toLowerCase();
+
+  if (h.includes("坪") || s.includes("坪")) {
+    return { ping: num, rawArea: num, unit: "坪" };
+  }
+  if (/(平方公尺|m2|m²|㎡)/i.test(h) || /(平方公尺|m2|m²|㎡)/i.test(s)) {
+    return { ping: num * SQM_TO_PING, rawArea: num, unit: "M²" };
+  }
+  if (defaultUnit === "M²") {
+    return { ping: num * SQM_TO_PING, rawArea: num, unit: "M²" };
+  }
+  return { ping: num, rawArea: num, unit: "坪" };
 }
 
 // =========================================================================
@@ -187,7 +233,7 @@ function splitSeqParts(rawSeq) {
 function detectSheetRole(name, headers) {
   const n = normalizeHeaderCell(name).toLowerCase();
   const h = (headers || []).map(normalizeHeaderCell).join("|");
-  if (h.includes("棟及號") || h.includes("總價(萬元)") || (h.includes("編號") && h.includes("交易日期"))) return "cases";
+  if (h.includes("棟及號") || h.includes("總價(萬元)") || h.includes("總價(元)") || (h.includes("編號") && h.includes("交易日期"))) return "cases";
   if (h.includes("車位類別") || h.includes("車位面積") || h.includes("車位價格")) return "park";
   if (h.includes("建物交易面積") || h.includes("建物分層") || h.includes("建物面積")) return "bldg";
   if (h.includes("土地位置") || h.includes("土地交易面積") || h.includes("使用分區")) return "land";
@@ -248,9 +294,19 @@ function parseWorksheetSmart(ws, sourceName) {
   return { role: detectedRole, rows, headerRowIdx };
 }
 
+function getFirstCaseProjectName(cases) {
+  if (!Array.isArray(cases) || !cases.length) return "";
+  const firstVal = String(getField(cases[0], ["建案名稱"])).trim();
+  if (firstVal) return firstVal;
+  const fallbackRow = cases.find(r => String(getField(r, ["建案名稱"])).trim() !== "");
+  return fallbackRow ? String(getField(fallbackRow, ["建案名稱"])).trim() : "";
+}
+
 async function handleFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
+
+  let casesUpdated = false;
 
   for (const file of files) {
     const ext = file.name.split(".").pop().toLowerCase();
@@ -261,6 +317,7 @@ async function handleFiles(fileList) {
         const parsed = parseWorksheetSmart(wb.Sheets[sheetName], sheetName);
         if (parsed && parsed.rows.length) {
           state.rawSheets[parsed.role] = parsed.rows;
+          if (parsed.role === "cases") casesUpdated = true;
           const tag = `${file.name} [${sheetName}]`;
           if (!state.loadedFiles.includes(tag)) {
             state.loadedFiles.push(tag);
@@ -276,11 +333,19 @@ async function handleFiles(fileList) {
       const parsed = parseWorksheetSmart(wb.Sheets[wb.SheetNames[0]], file.name);
       if (parsed && parsed.rows.length) {
         state.rawSheets[parsed.role] = parsed.rows;
+        if (parsed.role === "cases") casesUpdated = true;
         if (!state.loadedFiles.includes(file.name)) {
           state.loadedFiles.push(file.name);
         }
       }
     }
+  }
+
+  if (casesUpdated) {
+    const firstProjName = getFirstCaseProjectName(state.rawSheets.cases);
+    document.getElementById("filterProjectName").value = firstProjName;
+    state.projectMeta.projName = firstProjName;
+    document.getElementById("projName").value = firstProjName;
   }
 
   renderFileTags();
@@ -309,30 +374,55 @@ function runDataCleaning(autoInitUnits = false) {
   const excludeCancel = document.getElementById("chkExcludeCancel").checked;
   const excludeCommercial = document.getElementById("chkExcludeCommercial").checked;
 
-  // 關聯 1：彙總土地明細（案件列表「編號」 ↔ 土地表「序號」前綴，如 1-1 ~ 1-8）
+  // 先偵測整批匯入資料的預設面積單位（支援 總面積(平方公尺) / 總面積(M²) vs 總面積(坪)）
+  let batchAreaUnit = null;
+  if (cases.length > 0) {
+    const caseKeys = Object.keys(cases[0]).map(normalizeHeaderCell);
+    if (caseKeys.some(k => /總面積.*(平方公尺|m2|m²|㎡)/i.test(k))) batchAreaUnit = "M²";
+    else if (caseKeys.some(k => /總面積.*坪/i.test(k))) batchAreaUnit = "坪";
+  }
+  if (!batchAreaUnit) {
+    const probeRows = [...bldg.slice(0, 5), ...park.slice(0, 5), ...land.slice(0, 5)];
+    for (const r of probeRows) {
+      const txt = Object.values(r).join(" ");
+      if (/(平方公尺|m2|m²|㎡)/i.test(txt)) { batchAreaUnit = "M²"; break; }
+      if (txt.includes("坪")) { batchAreaUnit = "坪"; break; }
+    }
+  }
+
+  const detectedCasePriceUnits = new Set();
+  const detectedAreaUnits = new Set();
+
+  // 關聯 1：彙總土地明細（案件列表「編號」 ↔ 土地表「序號」前綴，自動換算 M² → 坪）
   const landMap = {};
   land.forEach(row => {
     const { id } = splitSeqParts(getField(row, ["序號", "編號"]));
     if (!id) return;
     if (!landMap[id]) landMap[id] = { area: 0, count: 0, zones: [] };
-    const area = parseNumber(getField(row, ["土地交易面積", "土地面積"]));
+    const areaField = getFieldWithHeader(row, ["土地交易面積(平方公尺)", "土地交易面積(坪)", "土地交易面積", "土地面積"]);
+    const parsedArea = parseAreaToPing(areaField.value, areaField.header, batchAreaUnit);
+    if (parsedArea.unit) detectedAreaUnits.add(parsedArea.unit);
     const zone = String(getField(row, ["使用分區或編定", "使用分區"])).trim();
-    landMap[id].area += area;
+    landMap[id].area += parsedArea.ping;
     landMap[id].count += 1;
     if (zone && !landMap[id].zones.includes(zone)) landMap[id].zones.push(zone);
   });
 
-  // 關聯 2：彙總車位明細（案件列表「編號」 ↔ 車位表「序號」前綴，如 5-1 對應編號 5）
+  // 關聯 2：彙總車位明細（案件列表「編號」 ↔ 車位表「序號」前綴，自動換算 元 → 萬元、M² → 坪）
   const parkMap = {};
   park.forEach(row => {
     const { id } = splitSeqParts(getField(row, ["序號", "編號"]));
     if (!id) return;
     if (!parkMap[id]) parkMap[id] = { area: 0, priceWan: 0, count: 0, floors: [], types: [] };
-    const area = parseNumber(getField(row, ["車位面積"]));
-    const rawPrice = parseNumber(getField(row, ["車位價格"]));
-    const priceWan = rawPrice > 10000 ? rawPrice / 10000 : rawPrice;
-    parkMap[id].area += area;
-    parkMap[id].priceWan += priceWan;
+    const areaField = getFieldWithHeader(row, ["車位面積(平方公尺)", "車位面積(坪)", "車位面積"]);
+    const parsedArea = parseAreaToPing(areaField.value, areaField.header, batchAreaUnit);
+    if (parsedArea.unit) detectedAreaUnits.add(parsedArea.unit);
+
+    const priceField = getFieldWithHeader(row, ["車位價格(元)", "車位價格(萬元)", "車位價格"]);
+    const parsedPrice = parsePriceToWan(priceField.value, priceField.header, 100000);
+
+    parkMap[id].area += parsedArea.ping;
+    parkMap[id].priceWan += parsedPrice.wan;
     parkMap[id].count += 1;
     const fl = String(getField(row, ["所在樓層"])).trim();
     const tp = String(getField(row, ["車位類別"])).trim();
@@ -340,15 +430,18 @@ function runDataCleaning(autoInitUnits = false) {
     if (tp) parkMap[id].types.push(tp);
   });
 
-  // 關聯 3：彙總建物明細（案件列表「編號」 ↔ 建物表「序號」前綴；-1 為專有面積，-2 以上為共有面積含車位）
+  // 關聯 3：彙總建物明細（案件列表「編號」 ↔ 建物表「序號」前綴；-1 為專有面積，-2 以上為共有面積含車位，自動換算 M² → 坪）
   const bldgMap = {};
   bldg.forEach(row => {
     const { id, sub } = splitSeqParts(getField(row, ["序號", "編號"]));
     if (!id) return;
     if (!bldgMap[id]) bldgMap[id] = { privArea: 0, pubAreaRaw: 0, count: 0 };
-    const area = parseNumber(getField(row, ["建物交易面積", "建物面積"]));
-    if (sub === "1") bldgMap[id].privArea += area;
-    else bldgMap[id].pubAreaRaw += area;
+    const areaField = getFieldWithHeader(row, ["建物交易面積(平方公尺)", "建物交易面積(坪)", "建物交易面積", "建物面積"]);
+    const parsedArea = parseAreaToPing(areaField.value, areaField.header, batchAreaUnit);
+    if (parsedArea.unit) detectedAreaUnits.add(parsedArea.unit);
+
+    if (sub === "1") bldgMap[id].privArea += parsedArea.ping;
+    else bldgMap[id].pubAreaRaw += parsedArea.ping;
     bldgMap[id].count += 1;
   });
 
@@ -366,12 +459,25 @@ function runDataCleaning(autoInitUnits = false) {
     const dongHao = String(getField(row, ["棟及號"])).trim();
     const txDateStr = String(getField(row, ["交易日期"])).trim();
     const txDate = parseRocDate(txDateStr);
-    const totalPrice = parseNumber(getField(row, ["總價(萬元)", "總價"]));
-    const totalArea = parseNumber(getField(row, ["總面積(坪)", "總面積"]));
+
+    const totalPriceField = getFieldWithHeader(row, ["總價(萬元)", "總價(元)", "總價"]);
+    const parsedTotalPrice = parsePriceToWan(totalPriceField.value, totalPriceField.header, 500000);
+    if (parsedTotalPrice.unit) detectedCasePriceUnits.add(parsedTotalPrice.unit);
+    const totalPrice = parsedTotalPrice.wan;
+
+    const totalAreaField = getFieldWithHeader(row, ["總面積(坪)", "總面積(平方公尺)", "總面積(M²)", "總面積(m2)", "總面積"]);
+    const parsedTotalArea = parseAreaToPing(totalAreaField.value, totalAreaField.header, batchAreaUnit);
+    if (parsedTotalArea.unit) detectedAreaUnits.add(parsedTotalArea.unit);
+    const totalArea = parsedTotalArea.ping;
+
     const mainRatio = parseNumber(getField(row, ["主建物佔比(%)", "主建物佔比"]));
     const floorInfo = String(getField(row, ["樓別/樓高"])).trim();
     const layoutRaw = String(getField(row, ["建物格局"])).trim();
-    const listParkPrice = parseNumber(getField(row, ["車位總價(萬元)", "車位總價"]));
+
+    const listParkField = getFieldWithHeader(row, ["車位總價(萬元)", "車位總價(元)", "車位總價"]);
+    const parsedListPark = parsePriceToWan(listParkField.value, listParkField.header, 100000);
+    if (parsedListPark.unit) detectedCasePriceUnits.add(parsedListPark.unit);
+    const listParkPrice = parsedListPark.wan;
     const mainUse = String(getField(row, ["主要用途"])).trim();
     const cancelInfo = String(getField(row, ["解約情形"])).trim();
     const remark = String(getField(row, ["備註"])).trim();
@@ -454,10 +560,18 @@ function runDataCleaning(autoInitUnits = false) {
 
   state.cleanedTx = cleaned;
 
-  if (!state.projectMeta.projName && detectedProjectNames.size === 1) {
-    const autoName = [...detectedProjectNames][0];
-    state.projectMeta.projName = autoName;
-    document.getElementById("projName").value = autoName;
+  const priceUnitLabel = detectedCasePriceUnits.size ? [...detectedCasePriceUnits].join(" / ") : "—";
+  const areaUnitLabel = detectedAreaUnits.size ? [...detectedAreaUnits].join(" / ") : "—";
+  const isOptimalUnit = detectedCasePriceUnits.has("元") && detectedAreaUnits.has("M²")
+    && !detectedCasePriceUnits.has("萬元") && !detectedAreaUnits.has("坪");
+  state.unitAudit = { priceUnit: priceUnitLabel, areaUnit: areaUnitLabel, isOptimalUnit };
+
+  if (!state.projectMeta.projName && cases.length > 0) {
+    const firstProjName = getFirstCaseProjectName(cases);
+    if (firstProjName) {
+      state.projectMeta.projName = firstProjName;
+      document.getElementById("projName").value = firstProjName;
+    }
   }
   if (!state.projectMeta.projLocation && cleaned.length > 0 && cleaned[0].address) {
     state.projectMeta.projLocation = cleaned[0].address;
@@ -491,7 +605,13 @@ function renderCleanedPreview() {
   const withBldg = valid.filter(t => t.hasBldgDetail);
   const withLand = valid.filter(t => t.hasLandDetail);
 
+  const uAudit = state.unitAudit || { priceUnit: "—", areaUnit: "—", isOptimalUnit: false };
+  const unitBadgeText = uAudit.isOptimalUnit
+    ? `✓ 單位：元＋M²（高精度已換算）`
+    : `單位：${uAudit.priceUnit}＋${uAudit.areaUnit}（已換算）`;
+
   statsBox.innerHTML = `
+    <span class="badge ${uAudit.isOptimalUnit ? "badge-ok" : "badge-warn"}">${escapeHtml(unitBadgeText)}</span>
     <span class="badge badge-ok">有效住宅 ${valid.length} 筆</span>
     <span class="badge ${withBldg.length === valid.length ? "badge-ok" : "badge-warn"}">建物關聯 ${withBldg.length}/${valid.length}</span>
     <span class="badge ${withLand.length === valid.length ? "badge-ok" : "badge-warn"}">土地關聯 ${withLand.length}/${valid.length}</span>
@@ -883,6 +1003,10 @@ function computeAndRenderReport() {
   const audits = [];
   let hasHardError = false;
 
+  if (state.cleanedTx.length > 0 && state.unitAudit && !state.unitAudit.isOptimalUnit) {
+    audits.push(`【實登匯出單位建議】偵測到本次匯入檔案採用「${state.unitAudit.priceUnit} / ${state.unitAudit.areaUnit}」單位（系統已自動換算為萬元與坪）；下次至內政部實價登錄網站下載時，建議改選「元」與「M²」並點選「匯出列表+明細」，可避免坪數分項進位尾差。`);
+  }
+
   if (validTx.length > 0) {
     const missingBldg = validTx.filter(t => !t.hasBldgDetail);
     if (missingBldg.length > 0) {
@@ -1179,7 +1303,7 @@ function renderReportTables() {
   unitBody.innerHTML = rowsHtml + totalRowHtml;
 
   document.getElementById("reportFootnote").textContent =
-    `口徑註記：${t.monthNote}｜高價住宅分流依新版 115.9.18 央行標準（含車位總價判定）｜單價與面積固定採「建物明細表為主（缺表自動備援）＋ 算術平均」單一標準算法｜有效實登交易期間：${formatRocDateShort(t.firstTxDt)} ～ ${formatRocDateShort(t.lastTxDt)}｜比較表「全案去化速度」對應實質月銷速（戶/月），全案百分比去化速度為 ${(t.totalDepletSpeed * 100).toFixed(2)}% / 月。`;
+    `口徑註記：${t.monthNote}｜高價住宅分流依新版 115.9.18 央行標準（含車位總價判定）｜單價與面積固定採「建物明細表為主（缺表自動備援）＋ 算術平均」單一標準算法（原始匯入單位：${state.unitAudit.priceUnit} / ${state.unitAudit.areaUnit}）｜有效實登交易期間：${formatRocDateShort(t.firstTxDt)} ～ ${formatRocDateShort(t.lastTxDt)}｜比較表「全案去化速度」對應實質月銷速（戶/月），全案百分比去化速度為 ${(t.totalDepletSpeed * 100).toFixed(2)}% / 月。`;
 
   // 表 3：稽核附表
   const auditBody = document.querySelector("#outputAuditTable tbody");
@@ -1502,6 +1626,7 @@ function loadXinHaoDemo() {
   ];
 
   applyMetaToInputs();
+  document.getElementById("filterProjectName").value = getFirstCaseProjectName(state.rawSheets.cases) || state.projectMeta.projName;
   renderFileTags();
   runDataCleaning(false);
   goToStep(4);
@@ -1564,9 +1689,17 @@ function initEvents() {
   });
   dropZone.addEventListener("drop", e => handleFiles(e.dataTransfer.files));
 
-  // 清洗選項即時聯動
+  // 清洗選項即時聯動（修改建案名稱時同步更新步驟 2 建案名稱並即時篩選）
+  document.getElementById("filterProjectName").addEventListener("change", e => {
+    const val = e.target.value.trim();
+    if (val) {
+      state.projectMeta.projName = val;
+      document.getElementById("projName").value = val;
+    }
+    runDataCleaning(false);
+  });
   [
-    "filterProjectName", "cityThreshold",
+    "cityThreshold",
     "chkExcludeCancel", "chkExcludeCommercial", "chkStrictAreaCheck"
   ].forEach(id => {
     document.getElementById(id).addEventListener("change", () => runDataCleaning(false));
@@ -1694,6 +1827,7 @@ function initEvents() {
       if (obj.unitConfigs) state.unitConfigs = obj.unitConfigs;
       state.loadedFiles = [`專案檔：${file.name}`];
       applyMetaToInputs();
+      document.getElementById("filterProjectName").value = state.projectMeta.projName || getFirstCaseProjectName(state.rawSheets.cases);
       renderFileTags();
       runDataCleaning(false);
       goToStep(4);

@@ -69,6 +69,9 @@
           <div class="drop-zone-icon">📂</div>
           <p class="drop-zone-title">拖曳實價登錄 Excel / CSV 檔案至此，或點擊選擇檔案</p>
           <p class="drop-zone-sub">請務必自實價登錄網站匯出「列表 + 明細」完整格式，系統將依 FGR 12 項準則自動剝離車位、排除解約與非住宅交易</p>
+          <div class="unit-tip-box">
+            💡 <strong>高精度匯出建議：</strong>至內政部實價登錄網站查詢時，單位建議選用 <strong>「元」</strong> 與 <strong>「M²」</strong> 並點選 <strong>「匯出列表+明細」</strong> 下載，可避免坪數分項進位誤差（系統亦自動辨識「萬元」「元」與「M²」「坪」並完成換算）。
+          </div>
           <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" multiple hidden />
           <button id="btnSelectFiles" class="btn btn-primary" type="button">選擇實價登錄檔案</button>
           <div id="loadedFileTags" class="file-tag-list"></div>
@@ -76,8 +79,8 @@
 
         <div class="grid-2 mt-16">
           <div class="form-group">
-            <label for="filterProjectName">建案名稱篩選（防姊妹案混入）</label>
-            <input id="filterProjectName" type="text" placeholder="自動帶入，可留空或手動輸入關鍵字" />
+            <label for="filterProjectName">建案名稱</label>
+            <input id="filterProjectName" type="text" placeholder="自動帶入案件列表第一列建案名稱，可手動修改" />
           </div>
           <div class="form-group">
             <label for="cityThreshold">高價住宅二元分流門檻（新版 115.9.18 含車位總價）</label>
