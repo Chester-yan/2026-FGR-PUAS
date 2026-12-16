@@ -48,7 +48,8 @@ const state = {
 function parseNumber(val) {
   if (val === null || val === undefined) return 0;
   const cleaned = String(val)
-    .replace(/[,，\s坪萬元元%]/g, "")
+    .replace(/平方公尺/g, "")
+    .replace(/[,，\s坪萬元元%㎡²]/g, "")
     .trim();
   const n = parseFloat(cleaned);
   return Number.isFinite(n) ? n : 0;
@@ -460,12 +461,17 @@ function runDataCleaning(autoInitUnits = false) {
     const txDateStr = String(getField(row, ["交易日期"])).trim();
     const txDate = parseRocDate(txDateStr);
 
+    // 實登「總價(萬元)」與「車位總價(萬元)」固定以萬元為單位計算；使用者匯出選項（元 vs 萬元）反映在「單價」欄表頭
     const totalPriceField = getFieldWithHeader(row, ["總價(萬元)", "總價(元)", "總價"]);
-    const parsedTotalPrice = parsePriceToWan(totalPriceField.value, totalPriceField.header, 500000);
-    if (parsedTotalPrice.unit) detectedCasePriceUnits.add(parsedTotalPrice.unit);
-    const totalPrice = parsedTotalPrice.wan;
+    const totalPrice = parsePriceToWan(totalPriceField.value, totalPriceField.header, 500000).wan;
 
-    const totalAreaField = getFieldWithHeader(row, ["總面積(坪)", "總面積(平方公尺)", "總面積(M²)", "總面積(m2)", "總面積"]);
+    const unitPriceHeaderField = getFieldWithHeader(row, ["單價(元/㎡)", "單價(元/m²)", "單價(元/M²)", "單價(元/平方公尺)", "單價(元/坪)", "單價(萬元/坪)", "單價(萬元/㎡)", "單價"]);
+    if (unitPriceHeaderField.header) {
+      if (unitPriceHeaderField.header.includes("萬")) detectedCasePriceUnits.add("萬元");
+      else if (unitPriceHeaderField.header.includes("元")) detectedCasePriceUnits.add("元");
+    }
+
+    const totalAreaField = getFieldWithHeader(row, ["總面積(㎡)", "總面積(m²)", "總面積(M²)", "總面積(m2)", "總面積(平方公尺)", "總面積(坪)", "總面積"]);
     const parsedTotalArea = parseAreaToPing(totalAreaField.value, totalAreaField.header, batchAreaUnit);
     if (parsedTotalArea.unit) detectedAreaUnits.add(parsedTotalArea.unit);
     const totalArea = parsedTotalArea.ping;
@@ -475,9 +481,7 @@ function runDataCleaning(autoInitUnits = false) {
     const layoutRaw = String(getField(row, ["建物格局"])).trim();
 
     const listParkField = getFieldWithHeader(row, ["車位總價(萬元)", "車位總價(元)", "車位總價"]);
-    const parsedListPark = parsePriceToWan(listParkField.value, listParkField.header, 100000);
-    if (parsedListPark.unit) detectedCasePriceUnits.add(parsedListPark.unit);
-    const listParkPrice = parsedListPark.wan;
+    const listParkPrice = parsePriceToWan(listParkField.value, listParkField.header, 100000).wan;
     const mainUse = String(getField(row, ["主要用途"])).trim();
     const cancelInfo = String(getField(row, ["解約情形"])).trim();
     const remark = String(getField(row, ["備註"])).trim();
@@ -560,7 +564,7 @@ function runDataCleaning(autoInitUnits = false) {
 
   state.cleanedTx = cleaned;
 
-  const priceUnitLabel = detectedCasePriceUnits.size ? [...detectedCasePriceUnits].join(" / ") : "—";
+  const priceUnitLabel = detectedCasePriceUnits.size ? [...detectedCasePriceUnits].join(" / ") : "萬元";
   const areaUnitLabel = detectedAreaUnits.size ? [...detectedAreaUnits].join(" / ") : "—";
   const isOptimalUnit = detectedCasePriceUnits.has("元") && detectedAreaUnits.has("M²")
     && !detectedCasePriceUnits.has("萬元") && !detectedAreaUnits.has("坪");
