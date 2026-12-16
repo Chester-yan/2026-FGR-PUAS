@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FGR 建案分析表產出系統</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- SheetJS：支援 .xlsx 匯入與多工作表 .xlsx 匯出 -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-block">
+        <span class="brand-badge">FGR QUANTITATIVE ANALYTICS</span>
+        <h1>建案分析表產出系統</h1>
+        <p class="subtitle">實價登錄資料純化清洗（建物明細主基準）× 591 / 樂居規格彙整 × 統一格式分析表輸出</p>
+      </div>
+      <div class="header-actions">
+        <button id="btnLoadDemo" class="btn btn-accent" type="button">載入「新濠信義」範例驗證</button>
+        <button id="btnImportJson" class="btn btn-outline-light" type="button">載入專案 JSON</button>
+        <input id="inputJsonFile" type="file" accept=".json" hidden />
+        <button id="btnExportJson" class="btn btn-outline-light" type="button">儲存專案 JSON</button>
+        <button id="btnResetAll" class="btn btn-ghost-light" type="button">重置</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="stepper-bar" aria-label="作業流程">
+    <div class="stepper-inner">
+      <button class="step-pill active" data-step="1" type="button">
+        <span class="step-num">1</span>
+        <span class="step-label">匯入實價登錄</span>
+      </button>
+      <span class="step-arrow">→</span>
+      <button class="step-pill" data-step="2" type="button">
+        <span class="step-num">2</span>
+        <span class="step-label">591 / 樂居規格</span>
+      </button>
+      <span class="step-arrow">→</span>
+      <button class="step-pill" data-step="3" type="button">
+        <span class="step-num">3</span>
+        <span class="step-label">戶型重構與評分</span>
+      </button>
+      <span class="step-arrow">→</span>
+      <button class="step-pill" data-step="4" type="button">
+        <span class="step-num">4</span>
+        <span class="step-label">產出分析表與匯出</span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- 研究除錯與資料品質提示列 -->
+    <section id="auditBanner" class="audit-banner hidden" aria-live="polite"></section>
+
+    <!-- ==================== STEP 1：匯入實價登錄資料 ==================== -->
+    <section id="step-1" class="step-section active">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>步驟 1｜匯入實價登錄交易資料與自動清洗</h2>
+            <p class="card-desc">支援單一 <code>.xlsx</code>（內含「案件列表」「建物」「車位」「土地」工作表）或複選多個 <code>.csv</code> 檔；面積與純單價預設<strong>以建物明細表（-1 專有 ＋ -2 共有扣車位）為主</strong>。</p>
+          </div>
+          <div class="kpi-mini-row" id="step1QuickStats"></div>
+        </div>
+
+        <div id="dropZone" class="drop-zone">
+          <div class="drop-zone-icon">📂</div>
+          <p class="drop-zone-title">拖曳實價登錄 Excel / CSV 檔案至此，或點擊選擇檔案</p>
+          <p class="drop-zone-sub">請務必自實價登錄網站匯出「列表 + 明細」完整格式，系統將依 FGR 12 項準則自動剝離車位、排除解約與非住宅交易</p>
+          <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" multiple hidden />
+          <button id="btnSelectFiles" class="btn btn-primary" type="button">選擇實價登錄檔案</button>
+          <div id="loadedFileTags" class="file-tag-list"></div>
+        </div>
+
+        <div class="grid-3 mt-16">
+          <div class="form-group">
+            <label for="filterProjectName">建案名稱篩選（防姊妹案混入）</label>
+            <input id="filterProjectName" type="text" placeholder="自動帶入，可留空或手動輸入關鍵字" />
+          </div>
+          <div class="form-group">
+            <label for="cityThreshold">高價住宅二元分流門檻（新版 115.9.18 含車位總價）</label>
+            <select id="cityThreshold">
+              <option value="7000" selected>台北市（含車位 ≥ 7,000 萬為豪宅）</option>
+              <option value="6000">新北市（含車位 ≥ 6,000 萬為豪宅）</option>
+              <option value="4000">其他縣市（含車位 ≥ 4,000 萬為豪宅）</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="unitPriceMethod">面積基準與成交單價口徑</label>
+            <select id="unitPriceMethod">
+              <option value="simple_bldg" selected>建物明細表為主｜算術平均（預設）</option>
+              <option value="weighted_bldg">建物明細表為主｜面積加權平均</option>
+              <option value="simple_list">案件列表備援｜算術平均</option>
+              <option value="weighted_list">案件列表備援｜面積加權平均</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="checkbox-row mt-12">
+          <label class="chk-item">
+            <input id="chkExcludeCancel" type="checkbox" checked />
+            <span>強制剔除「解約」無效交易</span>
+          </label>
+          <label class="chk-item">
+            <input id="chkExcludeCommercial" type="checkbox" checked />
+            <span>強制剔除 1~2F 店面 / 事務所（非住家用）</span>
+          </label>
+          <label class="chk-item">
+            <input id="chkStrictAreaCheck" type="checkbox" checked />
+            <span>開啟建物明細表與案件列表面積差（&gt;0.01坪異常）警示</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>實價登錄清洗預覽（新版含車位分流 × 建物明細表純化還原）</h3>
+            <p class="card-desc">分流依「含車位整筆買賣總價」判定；純建物面積以建物明細表「-1 專有 ＋ (-2 共有 − 車位)」優先計算，若無建物明細表則自動退回案件列表扣車備援。</p>
+          </div>
+          <button class="btn btn-primary" data-goto="2" type="button">下一步：填寫 591 / 樂居規格 →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="cleanedPreviewTable">
+            <thead>
+              <tr>
+                <th>編號</th>
+                <th>狀態</th>
+                <th>棟及號</th>
+                <th>解析戶別</th>
+                <th>交易日期</th>
+                <th>實登格局</th>
+                <th class="num">含車總價(萬)</th>
+                <th class="num">車位價/坪</th>
+                <th class="num">純總價(萬)</th>
+                <th class="num">純面積(建物主)</th>
+                <th class="num">列表差(坪)</th>
+                <th class="num">純單價(萬/坪)</th>
+                <th>新版分流</th>
+                <th>備註</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td colspan="14" class="empty-cell">尚未匯入實價登錄資料，請上傳檔案或點擊右上角「載入新濠信義範例驗證」。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== STEP 2：591 / 樂居建案規格 ==================== -->
+    <section id="step-2" class="step-section">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>步驟 2｜591 新建案 / 樂居 / 實登銷售期間擷取與校對</h2>
+            <p class="card-desc">因瀏覽器同源安全限制（CORS）及網站防爬蟲機制，請點擊快速開啟 591 / 樂居頁面後，全選複製頁面文字（亦可一併貼上實登網站查詢之「銷售期間:1150518~1160517」），一鍵萃取建案規格。</p>
+          </div>
+          <div class="btn-group">
+            <button id="btnOpen591" class="btn btn-secondary" type="button">開啟 591 搜尋 ↗</button>
+            <button id="btnOpenLeju" class="btn btn-secondary" type="button">開啟樂居搜尋 ↗</button>
+          </div>
+        </div>
+
+        <div class="parser-box">
+          <label for="rawWebText">591 / 樂居 / 實登網站文字智慧貼上區（Ctrl+A → Ctrl+C 直接整頁貼上）</label>
+          <textarea id="rawWebText" rows="5" placeholder="貼上 591 新建案「建築規劃 / 銷售資訊」、樂居「社區基本資料」或實登網站「銷售期間:1150518~1160517」，點擊下方按鈕自動萃取基地規模、建照、結構、樓層、公設比、車位、總戶數與銷售起迄日..."></textarea>
+          <div class="parser-actions">
+            <button id="btnParseWebText" class="btn btn-accent" type="button">智慧萃取 591 / 樂居 / 銷售期間</button>
+            <button id="btnClearWebText" class="btn btn-ghost" type="button">清除貼上區</button>
+            <span id="parseResultMsg" class="parse-msg"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>建案基本規模參數（對應《區域建案比較表》17 項評估欄位）</h3>
+            <p class="card-desc">銷售數據（已售戶數、去化率、單價、總價帶、豪宅/剛需）與銷售月數將隨實價登錄清洗結果自動連動更新。</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-ghost" data-goto="1" type="button">← 返回步驟 1</button>
+            <button class="btn btn-primary" data-goto="3" type="button">下一步：戶型重構與評分 →</button>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="form-group">
+            <label for="projName">建案名稱 *</label>
+            <input id="projName" type="text" placeholder="例：新濠信義" />
+          </div>
+          <div class="form-group">
+            <label for="reportDate">報表產出日期（檔名前綴 YYYYMMDD）</label>
+            <input id="reportDate" type="date" />
+          </div>
+          <div class="form-group">
+            <label for="projLocation">地段環境（支援換行補充描述）</label>
+            <textarea id="projLocation" rows="2" placeholder="例：信義區崇德街&#10;（巷弄角地）"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label for="projLandArea">基地規模（坪）</label>
+            <input id="projLandArea" type="text" placeholder="例：192.08坪" />
+          </div>
+          <div class="form-group">
+            <label for="projPermit">建造執照</label>
+            <input id="projPermit" type="text" placeholder="例：114建字第0212號" />
+          </div>
+          <div class="form-group">
+            <label for="projStructure">結構</label>
+            <input id="projStructure" type="text" placeholder="例：RC鋼筋混凝土" />
+          </div>
+
+          <div class="form-group">
+            <label for="projFloors">樓層規劃</label>
+            <input id="projFloors" type="text" placeholder="例：地上 12 層 / 地下 3 層" />
+          </div>
+          <div class="form-group">
+            <label for="projPublicRatio">公設比</label>
+            <input id="projPublicRatio" type="text" placeholder="例：36.80%" />
+          </div>
+          <div class="form-group">
+            <label for="projParkingType">車位型式</label>
+            <input id="projParkingType" type="text" placeholder="例：坡道平面" />
+          </div>
+
+          <div class="form-group">
+            <label for="projTotalUnits">總戶數（純住宅可售母體，排除店面）*</label>
+            <input id="projTotalUnits" type="number" min="1" step="1" placeholder="例：68" />
+          </div>
+          <div class="form-group">
+            <label for="projParkingCount">車位總數（選填，自動推算車戶比）</label>
+            <input id="projParkingCount" type="number" min="0" step="1" placeholder="例：27" />
+          </div>
+          <div class="form-group">
+            <label for="projParkingRatio">車戶比（自動推算或手動填寫）</label>
+            <input id="projParkingRatio" type="text" placeholder="例：1:0.4" />
+          </div>
+
+          <div class="form-group">
+            <label for="projSalesStartLabel">比較表「銷售起點」顯示文字</label>
+            <textarea id="projSalesStartLabel" rows="2" placeholder="例：115 年 05 月 18 日&#10;（實登申報起售）"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="projSalesPeriodDisplay">比較表「銷售期」欄（實登申報銷售期間）</label>
+            <input id="projSalesPeriodDisplay" type="text" placeholder="例：1150518~1160517" />
+          </div>
+          <div class="form-group">
+            <label for="projSalesStartDate">銷售期間起始日（系統運算起點）</label>
+            <input id="projSalesStartDate" type="date" />
+          </div>
+
+          <div class="form-group">
+            <label for="salesMonthMode">銷售月數 (M) 計算口徑</label>
+            <select id="salesMonthMode">
+              <option value="fgr_last_tx" selected>FGR 第12條標準（起售日 → 最後一筆有效實登日）</option>
+              <option value="to_cutoff">統計基準日口徑（起售日 → 實登資料基準日）</option>
+              <option value="manual">手動指定實質銷售月數 M</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="projCutoffDate">資料統計基準日（僅基準日口徑使用）</label>
+            <input id="projCutoffDate" type="date" />
+          </div>
+          <div class="form-group">
+            <label for="projManualMonths">實質銷售月數 M（自動換算或手動輸入）</label>
+            <input id="projManualMonths" type="number" min="0.1" step="0.01" value="4.44" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== STEP 3：戶型重構與評分 ==================== -->
+    <section id="step-3" class="step-section">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>步驟 3｜戶型交叉重構、供給量設定與工學評分</h2>
+            <p class="card-desc">依據各層平面圖將實價登錄之戶別代號合併為標準戶型（以逗號分隔，如 <code>A2,A6</code>），設定各戶型總供給戶數、實質房型判定（如降級為 1+1 房）與《住宅房型檢核系統》分數，並可新增無交易之特殊戶／一樓戶／合併戶。</p>
+          </div>
+          <div class="btn-group">
+            <button id="btnAutoGroupUnits" class="btn btn-secondary" type="button">依實登戶別自動重組</button>
+            <button id="btnAddUnitRow" class="btn btn-accent" type="button">＋ 新增戶型 / 特殊戶</button>
+          </div>
+        </div>
+
+        <div id="unmappedAlert" class="inline-alert hidden"></div>
+
+        <div class="table-wrap">
+          <table class="edit-table" id="unitConfigTable">
+            <thead>
+              <tr>
+                <th style="min-width:110px;">戶型名稱</th>
+                <th style="min-width:110px;">對應實登戶別<br><small>(逗號分隔)</small></th>
+                <th style="min-width:95px;">樓層分佈</th>
+                <th style="min-width:125px;">建物面積(扣車)<br><small>留空則依建物明細自動帶入</small></th>
+                <th style="min-width:115px;">實質房型判定</th>
+                <th style="min-width:78px;">供給戶數</th>
+                <th style="min-width:78px;">房型分數</th>
+                <th style="min-width:72px;">及格分<br><small>(選填)</small></th>
+                <th style="min-width:65px;">已售</th>
+                <th style="min-width:220px;">備註（個別戶別銷售狀態）</th>
+                <th style="width:52px;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="unitConfigBody"></tbody>
+          </table>
+        </div>
+
+        <div class="card-footer-bar mt-16">
+          <div id="unitSupplyCheck" class="supply-check-box"></div>
+          <div class="btn-group">
+            <button class="btn btn-ghost" data-goto="2" type="button">← 返回步驟 2</button>
+            <button id="btnGenerateReport" class="btn btn-primary" type="button">產出建案分析表 →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== STEP 4：分析表預覽與匯出 ==================== -->
+    <section id="step-4" class="step-section">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 id="outputReportTitle">建案分析表預覽</h2>
+            <p class="card-desc">格式完全比照《20261214 新濠信義建案分析表》雙表架構，支援一鍵匯出多工作表 Excel（.xlsx）、雙 CSV 及列印 PDF。</p>
+          </div>
+          <div class="btn-group no-print">
+            <label class="chk-item" style="margin-right:6px;">
+              <input id="chkExportTotalRow" type="checkbox" />
+              <span>匯出含全案總計列</span>
+            </label>
+            <button id="btnExportXlsx" class="btn btn-primary" type="button">匯出 Excel (.xlsx)</button>
+            <button id="btnExportCsvCompare" class="btn btn-secondary" type="button">匯出比較表 CSV</button>
+            <button id="btnExportCsvUnit" class="btn btn-secondary" type="button">匯出房型分析 CSV</button>
+            <button id="btnPrintReport" class="btn btn-accent" type="button">列印 / 存為 PDF</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="summaryKpiGrid"></div>
+
+        <div class="sub-tabs no-print">
+          <button class="sub-tab active" data-tab="tabCompare" type="button">工作表 1：區域建案比較表</button>
+          <button class="sub-tab" data-tab="tabUnit" type="button">工作表 2：建案房型分析</button>
+          <button class="sub-tab" data-tab="tabAudit" type="button">稽核附表：實登清洗明細</button>
+        </div>
+
+        <!-- Tab 1: 區域建案比較表 -->
+        <div id="tabCompare" class="tab-panel active">
+          <div class="section-print-title">一、區域建案比較表</div>
+          <div class="table-wrap narrow-wrap">
+            <table class="report-table compare-table" id="outputCompareTable">
+              <thead>
+                <tr>
+                  <th style="width:35%;">評估項目</th>
+                  <th id="compareProjectHeader">建案名稱</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 2: 建案房型分析 -->
+        <div id="tabUnit" class="tab-panel">
+          <div class="section-print-title">二、建案房型分析（15 欄標準格式）</div>
+          <div class="table-wrap">
+            <table class="report-table unit-report-table" id="outputUnitTable">
+              <thead>
+                <tr>
+                  <th>戶型</th>
+                  <th>樓層分佈</th>
+                  <th>建物面積<br>(扣除車位)</th>
+                  <th>房型</th>
+                  <th class="num">成交單價<br>(萬/坪)</th>
+                  <th>總價區間</th>
+                  <th class="num">房型分數</th>
+                  <th class="num">房型數量<br>(已售/戶數)</th>
+                  <th class="num">去化率</th>
+                  <th class="num">實質月銷速<br>(戶/月)</th>
+                  <th class="num">銷售月數</th>
+                  <th class="num">去化速度<br>(全案銷售期)</th>
+                  <th class="num">房型占比<br>(占總住宅比率)</th>
+                  <th class="num">戶數/總戶數</th>
+                  <th>備註（個別戶別銷售狀態）</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="methodology-footnote" id="reportFootnote"></div>
+        </div>
+
+        <!-- Tab 3: 稽核附表 -->
+        <div id="tabAudit" class="tab-panel">
+          <div class="section-print-title">三、實價登錄純化清洗稽核明細</div>
+          <div class="table-wrap">
+            <table class="report-table" id="outputAuditTable">
+              <thead>
+                <tr>
+                  <th>編號</th>
+                  <th>狀態</th>
+                  <th>棟及號</th>
+                  <th>歸屬戶型</th>
+                  <th>交易日期</th>
+                  <th class="num">含車總價(萬)</th>
+                  <th class="num">車位總價(萬)</th>
+                  <th class="num">車位面積(坪)</th>
+                  <th class="num">純房屋總價(萬)</th>
+                  <th class="num">建物明細純面積(坪)</th>
+                  <th class="num">案件列表純面積(坪)</th>
+                  <th class="num">面積差(坪)</th>
+                  <th class="num">純房屋單價(萬/坪)</th>
+                  <th>新版分流</th>
+                  <th>備註</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card-footer-bar mt-16 no-print">
+          <button class="btn btn-ghost" data-goto="3" type="button">← 返回調整戶型設定</button>
+          <span class="hint-text">提示：匯出之 Excel 檔案包含「區域建案比較表」「建案房型分析」「實登清洗明細」三份工作表。</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer no-print">
+    <span>FGR 建案分析表產出系統｜純前端本地運算，不上傳任何實價登錄資料至外部伺服器</span>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
