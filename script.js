@@ -895,12 +895,14 @@ function updateSupplyAndMappingChecks() {
   const checkBox = document.getElementById("unitSupplyCheck");
   if (totalUnits > 0) {
     if (sumSupply === totalUnits) {
-      checkBox.innerHTML = `<span class="badge badge-ok">✓ 戶型供給加總 ${sumSupply} 戶 ＝ 全案住宅總戶數 ${totalUnits} 戶（100% 對齊）</span>`;
+      checkBox.innerHTML = `<span class="badge badge-ok">✓ 總戶數分母 ${totalUnits} 戶（已全數配置完畢）</span>`;
+    } else if (sumSupply < totalUnits) {
+      checkBox.innerHTML = `<span class="badge badge-caramel">總戶數分母以步驟 2 設定為準：${totalUnits} 戶（目前已配置 ${sumSupply} 戶，尚餘 ${totalUnits - sumSupply} 戶待補齊）</span>`;
     } else {
-      checkBox.innerHTML = `<span class="badge badge-err">⚠️ 戶型供給加總 ${sumSupply} 戶 ≠ 全案住宅總戶數 ${totalUnits} 戶（差額 ${sumSupply - totalUnits} 戶）</span>`;
+      checkBox.innerHTML = `<span class="badge badge-err">⚠️ 已配置戶型供給加總 (${sumSupply} 戶) 已超過步驟 2 總戶數分母 (${totalUnits} 戶)</span>`;
     }
   } else {
-    checkBox.innerHTML = `<span class="badge badge-warn">已設定戶型供給合計：${sumSupply} 戶（請於步驟 2 填寫全案總戶數）</span>`;
+    checkBox.innerHTML = `<span class="badge badge-warn">尚未於步驟 2 填寫總戶數，目前暫以已配置戶型加總 ${sumSupply} 戶為分母</span>`;
   }
 }
 
@@ -1018,9 +1020,9 @@ function computeAndRenderReport() {
     }
   }
 
-  if (totalUnits > 0 && sumUnitSupply > 0 && totalUnits !== sumUnitSupply) {
+  if (parseInt(meta.projTotalUnits, 10) > 0 && sumUnitSupply > totalUnits) {
     hasHardError = true;
-    audits.push(`【總戶數不一致】步驟 2 設定之總戶數為 ${totalUnits} 戶，但步驟 3 各戶型供給加總為 ${sumUnitSupply} 戶，請校正分母以確保房型占比加總為 100%。`);
+    audits.push(`【戶型供給超額】步驟 3 各戶型供給加總 (${sumUnitSupply} 戶) 大於步驟 2 設定之總戶數分母 (${totalUnits} 戶)，請確認各戶型供給數量或修正步驟 2 總戶數。`);
   }
 
   if (strictAreaCheck) {
