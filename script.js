@@ -37,6 +37,9 @@ const state = {
  projCutoffDate: new Date().toISOString().slice(0, 10),
  projManualMonths: 4.44
  },
+ step3FloorCount: 0,
+ step3Exclude1F: true,
+ txOverrides: {},
  unitConfigs: [],
  lastComputed: null
 };
@@ -139,6 +142,159 @@ function extractFloorNumber(floorStr, dongHao) {
  m = d.match(/(\d+)\s*[Ff樓]/);
  if (m) return parseInt(m[1], 10);
  return null;
+}
+
+// 直接自實價登錄「樓別/樓高」欄位分母解析地上總層數（例如 "5/12" -> 12）
+function extractTotalFloorsFromTx(txList) {
+ const counts = {};
+ (txList || []).forEach(t => {
+ const s = String(t.floorInfo || "").trim();
+ const m = s.match(/\/\s*(\d+)/);
+ if (m) {
+ const f = parseInt(m[1], 10);
+ if (f > 0) counts[f] = (counts[f] || 0) + 1;
+ }
+ });
+ const entries = Object.entries(counts);
+ if (entries.length) {
+ entries.sort((a, b) => b[1] - a[1] || parseInt(b[0], 10) - parseInt(a[0], 10));
+ return parseInt(entries[0][0], 10);
+ }
+ return 0;
+}
+
+// 同步步驟 3 工具列 DOM 與 state（單一真實來源）
+function syncStep3ToolbarToState() {
+ const flInput = document.getElementById("step3TotalFloors");
+ const ex1fEl = document.getElementById("chkExclude1F");
+ if (flInput && flInput.value !== "") {
+ const parsedFl = parseInt(flInput.value, 10);
+ state.step3FloorCount = Number.isFinite(parsedFl) && parsedFl > 0 ? parsedFl : 0;
+ }
+ if (ex1fEl) {
+ state.step3Exclude1F = Boolean(ex1fEl.checked);
+ }
+}
+
+function applyStep3ToolbarFromState() {
+ const flInput = document.getElementById("step3TotalFloors");
+ const ex1fEl = document.getElementById("chkExclude1F");
+ if (flInput) flInput.value = state.step3FloorCount > 0 ? state.step3FloorCount : "";
+ if (ex1fEl) ex1fEl.checked = Boolean(state.step3Exclude1F);
+}
+
+function setStep3ToolbarMsg(msg) {
+ const el = document.getElementById("step3ToolbarMsg");
+ if (el) el.textContent = msg || "";
+}
+
+// 取得目前地上總層數：優先以步驟 3 輸入 / state，其次實登「樓別/樓高」欄位，最後步驟 2 樓層規劃
+function getEffectiveTotalFloors() {
+ const inputEl = document.getElementById("step3TotalFloors");
+ const fromInput = inputEl ? parseInt(inputEl.value, 10) : 0;
+ if (fromInput > 0) {
+ state.step3FloorCount = fromInput;
+ return fromInput;
+ }
+ if (state.step3FloorCount > 0) return state.step3FloorCount;
+ const fromTx = extractTotalFloorsFromTx(state.cleanedTx);
+ if (fromTx > 0) return fromTx;
+ const metaFl = String(state.projectMeta.projFloors || "").match(/地上\s*(\d+)\s*層/);
+ return metaFl ? parseInt(metaFl[1], 10) : 0;
+}
+
+function getEffectiveExclude1F() {
+ const ex1fEl = document.getElementById("chkExclude1F");
+ if (ex1fEl) state.step3Exclude1F = Boolean(ex1fEl.checked);
+ return Boolean(state.step3Exclude1F);
+}
+
+function getStdFloorRange(totalFloors, exclude1F) {
+ return totalFloors > 0 ? `${exclude1F ? 2 : 1}～${totalFloors}F` : "待確認";
+}
+
+// 解析樓層集合字串（支援單區間 "2～12F"、多區間/跳層 "3～5F、15F"、以及排除語法 "2～12F(不含4F)" / "不含4、14F" / "扣4~6F"）
+function expandFloorTokensToSet(expr) {
+ const set = new Set();
+ // 先將分隔符與「F/樓層」正規化，保留空白作為區間切分界線，避免 "3～5F 15F" 黏合
+ const cleaned = String(expr || "")
+ .replace(/([~～\-－至])\s+/g, "$1")
+ .replace(/\s+([~～\-－至])/g, "$1")
+ .replace(/[FＦｆ樓層]+/gi, ",")
+ .trim();
+ if (!cleaned) return set;
+ cleaned.split(/[、,，;；+＋\/／\s]+/).forEach(tok => {
+ if (!tok) return;
+ const rm = tok.match(/^(\d+)[~～\-－至](\d+)$/);
+ if (rm) {
+ const a = parseInt(rm[1], 10);
+ const b = parseInt(rm[2], 10);
+ if (b >= a && a >= 1 && b - a <= 200) {
+ for (let f = a; f <= b; f++) set.add(f);
+ }
+ return;
+ }
+ const sm = tok.match(/^(\d+)$/);
+ if (sm) {
+ const f = parseInt(sm[1], 10);
+ if (f >= 1) set.add(f);
+ }
+ });
+ return set;
+}
+
+function parseFloorSpanCount(floorRangeStr) {
+ const raw = String(floorRangeStr || "").replace(/[（]/g, "(").replace(/[）]/g, ")").trim();
+ if (!raw || raw.includes("待確認")) return null;
+
+ // 切出排除片段（例如 "不含4F"、"扣4、14F"、"排除4~5F"、"無4F"）
+ const excludeSet = new Set();
+ const excludePattern = /(?:不含|排除|扣除|扣|除去|除|無)\s*([0-9~～\-－至、,，;；+＋FfＦｆ樓層\s]+)/g;
+ let mainPart = raw;
+ let em;
+ while ((em = excludePattern.exec(raw)) !== null) {
+ expandFloorTokensToSet(em[1]).forEach(f => excludeSet.add(f));
+ }
+ // 清除排除子句與括號備註（例如 "(標準層)"）
+ mainPart = mainPart.replace(excludePattern, " ").replace(/\([^)]*\)/g, " ").replace(/[()]/g, " ").trim();
+
+ const includedSet = expandFloorTokensToSet(mainPart);
+ if (includedSet.size === 0) return null;
+ excludeSet.forEach(f => includedSet.delete(f));
+ return includedSet.size;
+}
+
+function isStdFloorRangeValue(floorRangeStr, totalFloors) {
+ const s = String(floorRangeStr || "").replace(/[FＦｆ樓層\s]/gi, "");
+ if (!s || s === "待確認") return true;
+ if (!(totalFloors > 0)) return false;
+ const reStd = new RegExp(`^[12][~～\\-－至]${totalFloors}$`);
+ return reStd.test(s);
+}
+
+function calcUnitSupplyByFloors(codesStr, floorRangeStr, totalFloors, exclude1F) {
+ const codeCount = parseCodeList(codesStr).length;
+ if (codeCount === 0) return null; // 無對應實登戶別之特殊戶（如 1F A1/A2 獨立戶），不自動覆寫
+ const customSpan = parseFloorSpanCount(floorRangeStr);
+ if (customSpan !== null) {
+ return customSpan * codeCount;
+ }
+ if (totalFloors > 0) {
+ const perCode = Math.max(1, totalFloors - (exclude1F ? 1 : 0));
+ return perCode * codeCount;
+ }
+ return null;
+}
+
+// 由實登備註自動偵測露臺面積（支援坪、平方公尺、㎡、m²）
+function extractTerraceAreaFromRemark(remarkStr) {
+ const s = String(remarkStr || "");
+ if (!s) return 0;
+ const m = s.match(/露[臺台](?:面積)?(?:約)?\s*([\d.]+)\s*(坪|平方公尺|㎡|m²|m2)/i);
+ if (!m) return 0;
+ const val = parseFloat(m[1]);
+ if (!Number.isFinite(val) || val <= 0) return 0;
+ return /(平方公尺|㎡|m²|m2)/i.test(m[2]) ? val * SQM_TO_PING : val;
 }
 
 function escapeHtml(str) {
@@ -343,6 +499,7 @@ async function handleFiles(fileList) {
  }
 
  if (casesUpdated) {
+ state.txOverrides = {};
  const firstProjName = getFirstCaseProjectName(state.rawSheets.cases);
  document.getElementById("filterProjectName").value = firstProjName;
  state.projectMeta.projName = firstProjName;
@@ -364,7 +521,7 @@ function renderFileTags() {
 // 3. FGR 實價登錄 12 項清洗引擎（四表主鍵關聯 + 建物明細表為主 + 新版含車位分流）
 // =========================================================================
 
-function runDataCleaning(autoInitUnits = false) {
+function runDataCleaning(autoInitUnits = false, preserveStep3Floor = false) {
  const cases = state.rawSheets.cases || [];
  const land = state.rawSheets.land || [];
  const bldg = state.rawSheets.bldg || [];
@@ -466,10 +623,23 @@ function runDataCleaning(autoInitUnits = false) {
  const totalPrice = parsePriceToWan(totalPriceField.value, totalPriceField.header, 500000).wan;
 
  const unitPriceHeaderField = getFieldWithHeader(row, ["單價(元/㎡)", "單價(元/m²)", "單價(元/M²)", "單價(元/平方公尺)", "單價(元/坪)", "單價(萬元/坪)", "單價(萬元/㎡)", "單價"]);
+ let rawUnitPricePing = 0;
  if (unitPriceHeaderField.header) {
- if (unitPriceHeaderField.header.includes("萬")) detectedCasePriceUnits.add("萬元");
- else if (unitPriceHeaderField.header.includes("元")) detectedCasePriceUnits.add("元");
+ const uHeader = unitPriceHeaderField.header;
+ const rawUVal = parseNumber(unitPriceHeaderField.value);
+ const isWan = uHeader.includes("萬");
+ const isYuan = uHeader.includes("元");
+ const isSqm = /(平方公尺|m2|m²|㎡)/i.test(uHeader);
+ if (isWan) detectedCasePriceUnits.add("萬元");
+ else if (isYuan) detectedCasePriceUnits.add("元");
+ if (rawUVal > 0) {
+ const wanPerUnit = isWan ? rawUVal : (isYuan ? rawUVal / 10000 : (rawUVal > 10000 ? rawUVal / 10000 : rawUVal));
+ rawUnitPricePing = isSqm ? (wanPerUnit / SQM_TO_PING) : wanPerUnit;
  }
+ }
+ const txCountsStr = String(getField(row, ["交易筆棟數"])).trim();
+ const parkCntMatch = txCountsStr.match(/車位[:：]\s*(\d+)/);
+ const listParkCount = parkCntMatch ? parseInt(parkCntMatch[1], 10) : 0;
 
  const totalAreaField = getFieldWithHeader(row, ["總面積(㎡)", "總面積(m²)", "總面積(M²)", "總面積(m2)", "總面積(平方公尺)", "總面積(坪)", "總面積"]);
  const parsedTotalArea = parseAreaToPing(totalAreaField.value, totalAreaField.header, batchAreaUnit);
@@ -492,6 +662,7 @@ function runDataCleaning(autoInitUnits = false) {
 
  const parkPrice = pInfo.priceWan > 0 ? pInfo.priceWan : listParkPrice;
  const parkArea = pInfo.area;
+ const parkCountFinal = pInfo.count > 0 ? pInfo.count : (listParkCount > 0 ? listParkCount : ((parkPrice > 0 || parkArea > 0) ? 1 : 0));
 
  const purePrice = totalPrice - parkPrice;
  const pureAreaList = Number((totalArea - parkArea).toFixed(4));
@@ -504,6 +675,23 @@ function runDataCleaning(autoInitUnits = false) {
 
  const pureUnitPriceBldg = pureAreaBldg > 0 ? purePrice / pureAreaBldg : 0;
  const pureUnitPriceList = pureAreaList > 0 ? purePrice / pureAreaList : 0;
+
+ // 主建物 / 陽台拆算（下載檔無直接拆欄時，依 FGR 清洗規則第 6 條由主建物佔比與專有面積 -1 推算）
+ const mainArea = mainRatio > 0 && pureAreaBldg > 0
+ ? Number((pureAreaBldg * (mainRatio / 100)).toFixed(4))
+ : null;
+ const rawBalcony = (hasBldgDetail && mainArea !== null) ? (bInfo.privArea - mainArea) : null;
+ const balconyArea = rawBalcony !== null ? Number(Math.max(0, Math.abs(rawBalcony) < 0.005 ? 0 : rawBalcony).toFixed(4)) : null;
+
+ // 露臺面積：優先取使用者手動覆寫（state.txOverrides[id].terraceArea），其次由備註自動萃取
+ const overrideObj = state.txOverrides && state.txOverrides[id];
+ const autoTerrace = extractTerraceAreaFromRemark(remark);
+ const terraceArea = (overrideObj && Number.isFinite(overrideObj.terraceArea))
+ ? Math.max(0, overrideObj.terraceArea)
+ : autoTerrace;
+ const terraceUnitPrice = terraceArea > 0 && (pureAreaBldg + terraceArea) > 0
+ ? purePrice / (pureAreaBldg + terraceArea)
+ : null;
 
  // 剔除條件判斷
  const excludeReasons = [];
@@ -539,7 +727,7 @@ function runDataCleaning(autoInitUnits = false) {
  layoutRaw,
  parkPrice,
  parkArea,
- parkCount: pInfo.count,
+ parkCount: parkCountFinal,
  parkFloors: [...new Set(pInfo.floors)].join("/"),
  hasLandDetail: Boolean(lInfo),
  landArea: lInfo ? Number(lInfo.area.toFixed(2)) : 0,
@@ -547,6 +735,11 @@ function runDataCleaning(autoInitUnits = false) {
  hasBldgDetail,
  privArea: bInfo ? bInfo.privArea : 0,
  purePubArea,
+ mainArea,
+ balconyArea,
+ terraceArea,
+ terraceUnitPrice,
+ rawUnitPricePing,
  purePrice,
  pureAreaBldg,
  pureAreaList,
@@ -563,6 +756,13 @@ function runDataCleaning(autoInitUnits = false) {
  });
 
  state.cleanedTx = cleaned;
+
+ // 地上總層數直接依據實價登錄「樓別/樓高」欄位之樓高數值為準（匯入 JSON 時保留已存檔設定）
+ const txTotalFloors = extractTotalFloorsFromTx(cleaned);
+ if (txTotalFloors > 0 && (!preserveStep3Floor || !(state.step3FloorCount > 0))) {
+ state.step3FloorCount = txTotalFloors;
+ }
+ applyStep3ToolbarFromState();
 
  const priceUnitLabel = detectedCasePriceUnits.size ? [...detectedCasePriceUnits].join(" / ") : "萬元";
  const areaUnitLabel = detectedAreaUnits.size ? [...detectedAreaUnits].join(" / ") : "—";
@@ -785,12 +985,21 @@ function parse591LejuText(text) {
 
 function autoBuildUnitConfigsFromTx() {
  const valid = state.cleanedTx.filter(t => !t.excluded);
+ const totalFloors = getEffectiveTotalFloors();
+ const exclude1F = getEffectiveExclude1F();
+ if (totalFloors > 0) state.step3FloorCount = totalFloors;
+ applyStep3ToolbarFromState();
 
  const byCode = {};
  valid.forEach(t => {
  if (!byCode[t.unitCode]) byCode[t.unitCode] = [];
  byCode[t.unitCode].push(t);
  });
+
+ const stdFloorRange = getStdFloorRange(totalFloors, exclude1F);
+ const stdSupplyPerCode = totalFloors > 0
+ ? Math.max(1, totalFloors - (exclude1F ? 1 : 0))
+ : null;
 
  state.unitConfigs = Object.entries(byCode)
  .sort((a, b) => {
@@ -799,23 +1008,153 @@ function autoBuildUnitConfigsFromTx() {
  return avgA - avgB;
  })
  .map(([code, list]) => {
- const floors = list.map(x => x.floorNum).filter(n => n !== null);
- const minF = floors.length ? Math.min(...floors) : null;
- const maxF = floors.length ? Math.max(...floors) : null;
  const layout = list[0].layoutRaw || "待確認";
  return {
  name: `${code}戶`,
  codes: code,
- floorRange: minF && maxF ? `${minF}～${maxF}F` : "待確認",
+ floorRange: stdFloorRange,
  areaOverride: "",
  roomType: layout,
- supplyCount: list.length,
+ supplyCount: stdSupplyPerCode !== null ? stdSupplyPerCode : list.length,
  score: "",
  passScore: "",
- remark: ""
+ remark: "",
+ customFloorRange: false,
+ manualSupply: false
  };
  });
 
+ setStep3ToolbarMsg(totalFloors > 0 ? `已依地上 ${totalFloors} 層（${exclude1F ? "已剔除 1F" : "含 1F"}）自動建立 ${state.unitConfigs.length} 組標準戶型。` : "");
+ renderUnitConfigTable();
+ computeAndRenderReport();
+}
+
+function recalcAllUnitsByFloors() {
+ syncStep3ToolbarToState();
+ const totalFloors = getEffectiveTotalFloors();
+ const exclude1F = getEffectiveExclude1F();
+ if (!(totalFloors > 0)) {
+ alert("尚未偵測到地上總層數，請先匯入含「樓別/樓高」的實價登錄資料，或手動輸入地上總層數。");
+ return;
+ }
+ const stdFloorRange = getStdFloorRange(totalFloors, exclude1F);
+ const perCode = Math.max(1, totalFloors - (exclude1F ? 1 : 0));
+
+ let updatedCount = 0;
+ let protectedCount = 0;
+ state.unitConfigs.forEach(u => {
+ const codes = parseCodeList(u.codes);
+ if (!codes.length) {
+ protectedCount += 1;
+ return; // 保護無對應實登戶別之特殊戶（如 1F 獨立戶）
+ }
+ // 向下相容舊 JSON：若未標記 customFloorRange，且樓層字串非標準全棟格式（如 "3～11F"、"1F"、"3～5F、15F"），亦視為自訂保護
+ const inferredCustom = (u.customFloorRange === undefined)
+ ? !isStdFloorRangeValue(u.floorRange, totalFloors)
+ : Boolean(u.customFloorRange);
+ if (inferredCustom || u.manualSupply || String(u.floorRange || "").trim().toUpperCase() === "1F") {
+ if (inferredCustom) u.customFloorRange = true;
+ protectedCount += 1;
+ return;
+ }
+ u.floorRange = stdFloorRange;
+ u.supplyCount = perCode * codes.length;
+ u.customFloorRange = false;
+ updatedCount += 1;
+ });
+
+ const skipText = protectedCount > 0 ? `；已保護略過 ${protectedCount} 列（特殊戶／自訂樓層／手動供給數）` : "";
+ setStep3ToolbarMsg(`已依 ${totalFloors}F（${exclude1F ? "剔除 1F" : "含 1F"}）重算 ${updatedCount} 列${skipText}。`);
+ renderUnitConfigTable();
+ computeAndRenderReport();
+}
+
+function mergeSelectedUnitRows() {
+ const checkedBoxes = Array.from(document.querySelectorAll('#unitConfigBody input[data-role="select-row"]:checked'));
+ if (checkedBoxes.length < 2) {
+ alert("請至少勾選 2 個欲合併的戶型列（例如同時勾選 A2戶 與 A6戶）。");
+ return;
+ }
+ const idxs = checkedBoxes.map(cb => parseInt(cb.closest("tr").dataset.idx, 10)).sort((a, b) => a - b);
+ const targets = idxs.map(i => state.unitConfigs[i]).filter(Boolean);
+
+ const mergedCodes = [...new Set(targets.flatMap(u => parseCodeList(u.codes)))];
+ const baseNames = mergedCodes.length
+ ? mergedCodes.join("、") + "戶"
+ : targets.map(u => String(u.name || "").replace(/戶$/, "")).filter(Boolean).join("、") + "戶";
+
+ const totalFloors = getEffectiveTotalFloors();
+ const exclude1F = getEffectiveExclude1F();
+ const stdFloorRange = getStdFloorRange(totalFloors, exclude1F);
+
+ // 保留樓層區間：全部相同時直接保留；若各列樓層區間不同，合併顯示並採各列供給數加總避免誤乘
+ const uniqueRanges = [...new Set(targets.map(u => String(u.floorRange || "").trim()).filter(Boolean))];
+ let finalFloorRange = stdFloorRange;
+ let finalCustomFloor = false;
+ let finalSupply = 0;
+ let finalManualSupply = false;
+ const fallbackSupply = targets.reduce((s, u) => s + (parseInt(u.supplyCount, 10) || 0), 0);
+ const anyManualSupply = targets.some(u => Boolean(u.manualSupply));
+
+ if (uniqueRanges.length === 1) {
+ finalFloorRange = uniqueRanges[0];
+ finalCustomFloor = targets.some(u => Boolean(u.customFloorRange)) || !isStdFloorRangeValue(finalFloorRange, totalFloors);
+ const autoSupply = calcUnitSupplyByFloors(mergedCodes.join(","), finalFloorRange, totalFloors, exclude1F);
+ if (!anyManualSupply && autoSupply !== null) {
+ finalSupply = autoSupply;
+ finalManualSupply = false;
+ } else {
+ finalSupply = fallbackSupply;
+ finalManualSupply = anyManualSupply;
+ }
+ } else if (uniqueRanges.length > 1) {
+ finalFloorRange = uniqueRanges.join("、");
+ finalCustomFloor = true;
+ finalSupply = fallbackSupply;
+ finalManualSupply = true; // 不同區間不可直接套用 k × 統一層數，保留加總並鎖定保護
+ } else {
+ const autoSupply = calcUnitSupplyByFloors(mergedCodes.join(","), stdFloorRange, totalFloors, exclude1F);
+ finalSupply = (!anyManualSupply && autoSupply !== null) ? autoSupply : fallbackSupply;
+ finalManualSupply = anyManualSupply;
+ }
+
+ // 保留面積覆寫、房型判定、同列成對分數與備註（避免合併後遺失資料）
+ const distinctAreas = [...new Set(targets.map(u => String(u.areaOverride || "").trim()).filter(Boolean))];
+ const finalAreaOverride = distinctAreas.join("；");
+
+ const distinctRooms = [...new Set(targets.map(u => String(u.roomType || "").trim()).filter(Boolean))];
+ const finalRoomType = distinctRooms[0] || "待確認";
+
+ const scoreSource = targets.find(u => String(u.score ?? "").trim() !== "");
+ const finalScore = scoreSource ? String(scoreSource.score).trim() : "";
+ const finalPassScore = scoreSource ? String(scoreSource.passScore ?? "").trim() : "";
+
+ const remarkParts = [...new Set(targets.map(u => String(u.remark || "").trim()).filter(Boolean))];
+ if (distinctRooms.length > 1) {
+ remarkParts.push(`合併前原房型：${distinctRooms.join("／")}`);
+ }
+ const finalRemark = remarkParts.join("；");
+
+ const merged = {
+ name: baseNames,
+ codes: mergedCodes.join(","),
+ floorRange: finalFloorRange,
+ areaOverride: finalAreaOverride,
+ roomType: finalRoomType,
+ supplyCount: finalSupply,
+ score: finalScore,
+ passScore: finalPassScore,
+ remark: finalRemark,
+ customFloorRange: finalCustomFloor,
+ manualSupply: finalManualSupply
+ };
+
+ const firstIdx = idxs[0];
+ state.unitConfigs = state.unitConfigs.filter((_, i) => !idxs.includes(i));
+ state.unitConfigs.splice(firstIdx, 0, merged);
+
+ const diffNote = uniqueRanges.length > 1 ? "（原各列樓層區間不同，供給數已改採加總並鎖定保護）" : "";
+ setStep3ToolbarMsg(`已合併為「${baseNames}」（供給 ${finalSupply} 戶）${diffNote}。`);
  renderUnitConfigTable();
  computeAndRenderReport();
 }
@@ -825,7 +1164,7 @@ function renderUnitConfigTable() {
  const validTx = state.cleanedTx.filter(t => !t.excluded);
 
  if (!state.unitConfigs.length) {
- tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">尚無戶型設定，請點擊「依實登戶別自動重組」或「＋ 新增戶型 / 特殊戶」。</td></tr>`;
+ tbody.innerHTML = `<tr><td colspan="12" class="empty-cell">尚無戶型設定，請點擊「依實登戶別自動重組」或「＋ 新增戶型 / 特殊戶」。</td></tr>`;
  updateSupplyAndMappingChecks();
  return;
  }
@@ -833,14 +1172,19 @@ function renderUnitConfigTable() {
  tbody.innerHTML = state.unitConfigs.map((u, idx) => {
  const codeList = parseCodeList(u.codes);
  const matched = validTx.filter(t => codeList.includes(t.unitCode));
+ const flClass = u.customFloorRange ? "input-custom-flag" : "";
+ const flTitle = u.customFloorRange ? "已標記為自訂樓層區間，全域重算時將保留不覆寫" : "標準全棟樓層區間";
+ const supClass = u.manualSupply ? "input-custom-flag" : "";
+ const supTitle = u.manualSupply ? "手動覆寫之供給戶數，編輯戶別／樓層或全域重算時將保留不覆寫" : "依樓層公式自動計算";
  return `
  <tr data-idx="${idx}">
+ <td style="text-align:center;"><input type="checkbox" data-role="select-row" aria-label="選取合併" /></td>
  <td><input type="text" data-field="name" value="${escapeHtml(u.name)}" placeholder="例：A2、A6戶" /></td>
  <td><input type="text" data-field="codes" value="${escapeHtml(u.codes)}" placeholder="例：A2,A6" /></td>
- <td><input type="text" data-field="floorRange" value="${escapeHtml(u.floorRange)}" placeholder="例：2～12F" /></td>
+ <td><input type="text" data-field="floorRange" class="${flClass}" title="${flTitle}" value="${escapeHtml(u.floorRange)}" placeholder="例：2～12F" /></td>
  <td><input type="text" data-field="areaOverride" value="${escapeHtml(u.areaOverride)}" placeholder="依建物明細自動帶入" /></td>
  <td><input type="text" data-field="roomType" value="${escapeHtml(u.roomType)}" placeholder="例：1+1房1廳1衛" /></td>
- <td><input type="number" min="0" step="1" data-field="supplyCount" value="${escapeHtml(u.supplyCount)}" /></td>
+ <td><input type="number" min="0" step="1" data-field="supplyCount" class="${supClass}" title="${supTitle}" value="${escapeHtml(u.supplyCount)}" /></td>
  <td><input type="text" data-field="score" value="${escapeHtml(u.score)}" placeholder="例：80.3" /></td>
  <td><input type="text" data-field="passScore" value="${escapeHtml(u.passScore)}" placeholder="選填" /></td>
  <td class="num"><strong>${matched.length}</strong></td>
@@ -1317,29 +1661,174 @@ function renderReportTables() {
  document.getElementById("reportFootnote").textContent =
  `口徑註記：${t.monthNote}｜高價住宅分流依 115.12.18 央行新制（台央業字第1150044612號，北市≥8,000／新北≥7,000／他縣市≥5,000萬，含車位總價判定）｜單價與面積固定採「建物明細表為主（缺表自動備援）＋ 算術平均」單一標準算法（原始匯入單位：${state.unitAudit.priceUnit} / ${state.unitAudit.areaUnit}）｜有效實登交易期間：${formatRocDateShort(t.firstTxDt)} ～ ${formatRocDateShort(t.lastTxDt)}｜比較表「全案去化速度」對應實質月銷速（戶/月），全案百分比去化速度為 ${(t.totalDepletSpeed * 100).toFixed(2)}% / 月。`;
 
- // 表 3：稽核附表
+ // 表 3：稽核附表（19 欄標準格式 + 合計／平均列）
  const auditBody = document.querySelector("#outputAuditTable tbody");
- const codeToGroup = {};
- state.unitConfigs.forEach(u => parseCodeList(u.codes).forEach(cd => { codeToGroup[cd] = u.name; }));
- auditBody.innerHTML = state.cleanedTx.map(tx => `
- <tr class="${tx.excluded ? "row-excluded" : ""}">
- <td>${escapeHtml(tx.id)}</td>
- <td>${tx.excluded ? escapeHtml(tx.excludeReason) : "有效"}</td>
- <td>${escapeHtml(tx.dongHao)}</td>
- <td>${escapeHtml(codeToGroup[tx.unitCode] || "未歸戶")}</td>
- <td>${escapeHtml(tx.txDateStr)}</td>
- <td class="num">${formatInt(tx.totalPrice)}</td>
- <td class="num">${tx.parkPrice > 0 ? formatInt(tx.parkPrice) : "0"}</td>
- <td class="num">${formatDec(tx.parkArea)}</td>
- <td class="num">${formatInt(tx.purePrice)}</td>
- <td class="num"><strong>${formatDec(tx.pureAreaBldg)}</strong></td>
- <td class="num">${formatDec(tx.pureAreaList)}</td>
- <td class="num">${formatDec(tx.areaDiff)}</td>
- <td class="num"><strong>${formatDec(tx.pureUnitPriceBldg)}</strong></td>
- <td>${escapeHtml(tx.segment)}</td>
- <td>${escapeHtml(tx.remark || "—")}</td>
+ const auditStats = buildAuditTableData();
+ const rowsHtmlAudit = auditStats.rows.map(r => `
+ <tr class="${r.tx.excluded ? "row-excluded" : ""}" data-tx-id="${escapeHtml(r.tx.id)}">
+ <td>${escapeHtml(r.tx.id)}</td>
+ <td><strong>${escapeHtml(r.unitCodeDisplay)}</strong></td>
+ <td>${escapeHtml(r.tx.dongHao)}</td>
+ <td>${escapeHtml(r.tx.txDateStr)}</td>
+ <td class="num">${formatDec(r.tx.totalArea)}</td>
+ <td class="num">${formatInt(r.tx.totalPrice)}</td>
+ <td class="num"><strong>${formatDec(r.regUnitPrice)}</strong></td>
+ <td class="num"><input type="number" min="0" step="0.01" class="input-terrace" data-role="terrace-input" value="${r.tx.terraceArea > 0 ? r.tx.terraceArea.toFixed(2) : ""}" placeholder="0.00" title="可直接輸入約定專用露臺面積（坪），即時重算含露臺平均單價" /></td>
+ <td class="num">${r.tx.terraceUnitPrice !== null ? formatDec(r.tx.terraceUnitPrice) : "—"}</td>
+ <td class="num">${r.tx.parkCount}</td>
+ <td class="num">${r.tx.parkPrice > 0 ? formatInt(r.tx.parkPrice) : "0"}</td>
+ <td class="num">${formatDec(r.tx.parkArea)}</td>
+ <td class="num"><strong>${formatDec(r.tx.pureAreaBldg)}</strong></td>
+ <td class="num">${r.tx.mainArea !== null ? formatDec(r.tx.mainArea) : "—"}</td>
+ <td class="num">${r.tx.balconyArea !== null ? formatDec(r.tx.balconyArea) : "—"}</td>
+ <td class="num">${r.tx.hasBldgDetail ? formatDec(r.tx.purePubArea) : "—"}</td>
+ <td class="num"><strong>${formatInt(r.tx.purePrice)}</strong></td>
+ <td class="num">${r.tx.mainRatio > 0 ? r.tx.mainRatio.toFixed(2) + "%" : "—"}</td>
+ <td class="remark-col">${escapeHtml(r.noteText)}</td>
  </tr>
  `).join("");
+
+ const s = auditStats.summary;
+ const summaryRowAudit = auditStats.rows.length > 0 ? `
+ <tr class="total-row">
+ <td>合計 / 平均</td>
+ <td>—</td>
+ <td>有效 ${s.validCount} 戶</td>
+ <td>${escapeHtml(s.dateRangeText)}</td>
+ <td class="num">${formatDec(s.sumTotalArea)}</td>
+ <td class="num">${formatInt(s.sumTotalPrice)}</td>
+ <td class="num">${s.avgRegUnitPrice !== null ? formatDec(s.avgRegUnitPrice) : "—"}</td>
+ <td class="num">${formatDec(s.sumTerraceArea)}</td>
+ <td class="num">${s.avgTerraceUnitPrice !== null ? formatDec(s.avgTerraceUnitPrice) : "—"}</td>
+ <td class="num">${s.sumParkCount}</td>
+ <td class="num">${formatInt(s.sumParkPrice)}</td>
+ <td class="num">${formatDec(s.sumParkArea)}</td>
+ <td class="num">${formatDec(s.sumPureAreaBldg)}</td>
+ <td class="num">${s.hasMainArea ? formatDec(s.sumMainArea) : "—"}</td>
+ <td class="num">${s.hasBalconyArea ? formatDec(s.sumBalconyArea) : "—"}</td>
+ <td class="num">${s.hasPubArea ? formatDec(s.sumPubArea) : "—"}</td>
+ <td class="num">${formatInt(s.sumPurePrice)}</td>
+ <td class="num">${s.weightedMainRatio !== null ? s.weightedMainRatio.toFixed(2) + "%" : "—"}</td>
+ <td class="remark-col">${escapeHtml(s.summaryNote)}</td>
+ </tr>
+ ` : `<tr><td colspan="19" class="empty-cell">尚無實價登錄清洗資料。</td></tr>`;
+
+ auditBody.innerHTML = rowsHtmlAudit + summaryRowAudit;
+
+ const auditFoot = document.getElementById("auditFootnote");
+ if (auditFoot) {
+ auditFoot.textContent = auditStats.rows.length > 0
+ ? `計算口徑：「合計 / 平均」列僅統計有效住宅交易（已排除解約／非住宅／非目標建案共 ${s.excludedCount} 筆）；面積與總價採加總（合計），實登單價採算術平均（${s.avgRegUnitPrice !== null ? formatDec(s.avgRegUnitPrice) : "—"} 萬/坪；面積加權純單價 ${s.weightedPureUnitPrice !== null ? formatDec(s.weightedPureUnitPrice) : "—"} 萬/坪），含露臺平均單價僅對露臺面積 > 0 交易平均（共 ${s.terraceTxCount} 筆），主建物佔比合計列採面積加權（主建物合計 ÷ 扣車建物面積合計${s.avgMainRatio !== null ? `；算術平均 ${s.avgMainRatio.toFixed(2)}%` : ""}）。主建物／陽台若原始檔未拆分，依方法論由「建物面積(扣車) × 主建物佔比(%)」及「專有面積(-1) − 主建物」推算。`
+ : "";
+ }
+}
+
+function buildAuditTableData() {
+ const codeToGroup = {};
+ state.unitConfigs.forEach(u => parseCodeList(u.codes).forEach(cd => { codeToGroup[cd] = u.name; }));
+
+ const rows = state.cleanedTx.map(tx => {
+ const regUnitPrice = tx.rawUnitPricePing > 0 ? tx.rawUnitPricePing : tx.pureUnitPriceBldg;
+ const noteParts = [];
+ if (tx.excluded) noteParts.push(`【已剔除：${tx.excludeReason}】`);
+ if (!tx.excluded && !codeToGroup[tx.unitCode]) noteParts.push("【未歸戶】");
+ if (tx.segment && tx.segment.includes("豪宅")) noteParts.push(`【高價住宅：${tx.segment}】`);
+ if (tx.hasBldgDetail && tx.areaDiff > 0.015) noteParts.push(`【列表面積差 ${formatDec(tx.areaDiff)} 坪】`);
+ if (tx.parkCount >= 2) noteParts.push(`【多車位 ${tx.parkCount} 個】`);
+ if (tx.parkFloors) noteParts.push(`車位層：${tx.parkFloors}`);
+ if (tx.terraceArea > 0 && !String(tx.remark || "").includes("露")) noteParts.push(`【露臺 ${formatDec(tx.terraceArea)} 坪】`);
+ if (tx.remark) noteParts.push(tx.remark);
+ const noteText = noteParts.length ? noteParts.join("；") : "—";
+
+ return {
+ tx,
+ unitCodeDisplay: tx.unitCode || "—",
+ regUnitPrice,
+ noteText
+ };
+ });
+
+ const validRows = rows.filter(r => !r.tx.excluded);
+ const excludedCount = rows.length - validRows.length;
+ const validDates = validRows.map(r => r.tx.txDate).filter(Boolean).sort((a, b) => a - b);
+ const dateRangeText = validDates.length
+ ? `${formatRocDateShort(validDates[0])} ～ ${formatRocDateShort(validDates[validDates.length - 1])}`
+ : "—";
+
+ const sumTotalArea = validRows.reduce((acc, r) => acc + r.tx.totalArea, 0);
+ const sumTotalPrice = validRows.reduce((acc, r) => acc + r.tx.totalPrice, 0);
+ const avgRegUnitPrice = validRows.length
+ ? validRows.reduce((acc, r) => acc + r.regUnitPrice, 0) / validRows.length
+ : null;
+
+ const sumTerraceArea = validRows.reduce((acc, r) => acc + r.tx.terraceArea, 0);
+ const terraceRows = validRows.filter(r => r.tx.terraceArea > 0 && r.tx.terraceUnitPrice !== null);
+ const avgTerraceUnitPrice = terraceRows.length
+ ? terraceRows.reduce((acc, r) => acc + r.tx.terraceUnitPrice, 0) / terraceRows.length
+ : null;
+
+ const sumParkCount = validRows.reduce((acc, r) => acc + r.tx.parkCount, 0);
+ const sumParkPrice = validRows.reduce((acc, r) => acc + r.tx.parkPrice, 0);
+ const sumParkArea = validRows.reduce((acc, r) => acc + r.tx.parkArea, 0);
+ const sumPureAreaBldg = validRows.reduce((acc, r) => acc + r.tx.pureAreaBldg, 0);
+
+ const mainRows = validRows.filter(r => r.tx.mainArea !== null);
+ const hasMainArea = mainRows.length > 0;
+ const sumMainArea = mainRows.reduce((acc, r) => acc + r.tx.mainArea, 0);
+ const mainBldgDenom = mainRows.reduce((acc, r) => acc + r.tx.pureAreaBldg, 0);
+
+ const balconyRows = validRows.filter(r => r.tx.balconyArea !== null);
+ const hasBalconyArea = balconyRows.length > 0;
+ const sumBalconyArea = balconyRows.reduce((acc, r) => acc + r.tx.balconyArea, 0);
+
+ const pubRows = validRows.filter(r => r.tx.hasBldgDetail);
+ const hasPubArea = pubRows.length > 0;
+ const sumPubArea = pubRows.reduce((acc, r) => acc + r.tx.purePubArea, 0);
+
+ const sumPurePrice = validRows.reduce((acc, r) => acc + r.tx.purePrice, 0);
+ const weightedPureUnitPrice = sumPureAreaBldg > 0 ? sumPurePrice / sumPureAreaBldg : null;
+
+ const ratioRows = validRows.filter(r => r.tx.mainRatio > 0);
+ const avgMainRatio = ratioRows.length
+ ? ratioRows.reduce((acc, r) => acc + r.tx.mainRatio, 0) / ratioRows.length
+ : null;
+ const weightedMainRatio = (hasMainArea && mainBldgDenom > 0)
+ ? (sumMainArea / mainBldgDenom) * 100
+ : null;
+
+ const summaryNote = `僅計有效 ${validRows.length} 筆（排除 ${excludedCount} 筆）；單價採算術平均（加權純單價 ${weightedPureUnitPrice !== null ? formatDec(weightedPureUnitPrice) : "—"} 萬/坪）` +
+ (terraceRows.length ? `；含露臺 ${terraceRows.length} 筆` : "") +
+ (avgMainRatio !== null ? `；主建物佔比算術均 ${avgMainRatio.toFixed(2)}%` : "") + "。";
+
+ return {
+ rows,
+ summary: {
+ validCount: validRows.length,
+ excludedCount,
+ dateRangeText,
+ sumTotalArea,
+ sumTotalPrice,
+ avgRegUnitPrice,
+ sumTerraceArea,
+ terraceTxCount: terraceRows.length,
+ avgTerraceUnitPrice,
+ sumParkCount,
+ sumParkPrice,
+ sumParkArea,
+ sumPureAreaBldg,
+ hasMainArea,
+ sumMainArea,
+ hasBalconyArea,
+ sumBalconyArea,
+ hasPubArea,
+ sumPubArea,
+ sumPurePrice,
+ weightedPureUnitPrice,
+ avgMainRatio,
+ weightedMainRatio,
+ summaryNote
+ }
+ };
 }
 
 // =========================================================================
@@ -1399,20 +1888,82 @@ function exportExcelReport() {
  ];
  XLSX.utils.book_append_sheet(wb, ws2, "建案房型分析");
 
- // Sheet 3: 實登清洗明細
+ // Sheet 3: 實登清洗明細（19 欄標準格式 + 合計／平均列）
  const auditHeaders = [
- "編號", "有效狀態", "棟及號", "解析戶別", "交易日期",
- "含車總價(萬)", "車位總價(萬)", "車位面積(坪)", "純房屋總價(萬)",
- "建物明細純面積(坪)", "案件列表純面積(坪)", "面積差(坪)",
- "純房屋單價(萬/坪)", "新版分流", "備註"
+ "編號", "戶型代碼", "戶別棟號", "交易日期", "總登記面積(坪)",
+ "總價(含車,萬元)", "實登單價(萬/坪)", "露臺面積(坪)", "含露臺平均單價(萬/坪)",
+ "車位數", "車位總價(萬元)", "車位面積(坪)", "建物面積(扣車,坪)",
+ "主建物(坪)", "陽台(坪)", "共有部分(坪)", "純房屋總價(萬元)",
+ "主建物佔比", "備註與特殊格局說明"
  ];
- const ws3Rows = state.cleanedTx.map(t => [
- t.id, t.excluded ? t.excludeReason : "有效", t.dongHao, t.unitCode, t.txDateStr,
- t.totalPrice, t.parkPrice, t.parkArea, t.purePrice,
- Number(t.pureAreaBldg.toFixed(2)), Number(t.pureAreaList.toFixed(2)), Number(t.areaDiff.toFixed(2)),
- Number(t.pureUnitPriceBldg.toFixed(2)), t.segment, t.remark
+ const auditStats = buildAuditTableData();
+ const ws3Rows = auditStats.rows.map(r => {
+ const t = r.tx;
+ return [
+ t.id,
+ r.unitCodeDisplay,
+ t.dongHao,
+ t.txDateStr,
+ Number(t.totalArea.toFixed(2)),
+ Math.round(t.totalPrice),
+ Number(r.regUnitPrice.toFixed(2)),
+ Number(t.terraceArea.toFixed(2)),
+ t.terraceUnitPrice !== null ? Number(t.terraceUnitPrice.toFixed(2)) : "",
+ t.parkCount,
+ Math.round(t.parkPrice),
+ Number(t.parkArea.toFixed(2)),
+ Number(t.pureAreaBldg.toFixed(2)),
+ t.mainArea !== null ? Number(t.mainArea.toFixed(2)) : "",
+ t.balconyArea !== null ? Number(t.balconyArea.toFixed(2)) : "",
+ t.hasBldgDetail ? Number(t.purePubArea.toFixed(2)) : "",
+ Math.round(t.purePrice),
+ t.mainRatio > 0 ? Number((t.mainRatio / 100).toFixed(4)) : "",
+ r.noteText
+ ];
+ });
+ if (auditStats.rows.length > 0) {
+ const s = auditStats.summary;
+ ws3Rows.push([
+ "合計 / 平均",
+ "—",
+ `有效 ${s.validCount} 戶`,
+ s.dateRangeText,
+ Number(s.sumTotalArea.toFixed(2)),
+ Math.round(s.sumTotalPrice),
+ s.avgRegUnitPrice !== null ? Number(s.avgRegUnitPrice.toFixed(2)) : "",
+ Number(s.sumTerraceArea.toFixed(2)),
+ s.avgTerraceUnitPrice !== null ? Number(s.avgTerraceUnitPrice.toFixed(2)) : "",
+ s.sumParkCount,
+ Math.round(s.sumParkPrice),
+ Number(s.sumParkArea.toFixed(2)),
+ Number(s.sumPureAreaBldg.toFixed(2)),
+ s.hasMainArea ? Number(s.sumMainArea.toFixed(2)) : "",
+ s.hasBalconyArea ? Number(s.sumBalconyArea.toFixed(2)) : "",
+ s.hasPubArea ? Number(s.sumPubArea.toFixed(2)) : "",
+ Math.round(s.sumPurePrice),
+ s.weightedMainRatio !== null ? Number((s.weightedMainRatio / 100).toFixed(4)) : "",
+ s.summaryNote
  ]);
+ }
  const ws3 = XLSX.utils.aoa_to_sheet([auditHeaders, ...ws3Rows]);
+ ws3["!cols"] = [
+ { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 15 },
+ { wch: 15 }, { wch: 15 }, { wch: 13 }, { wch: 18 }, { wch: 9 },
+ { wch: 14 }, { wch: 13 }, { wch: 16 }, { wch: 12 }, { wch: 11 },
+ { wch: 13 }, { wch: 15 }, { wch: 12 }, { wch: 48 }
+ ];
+ // 套用數值與百分比格式（確保 Excel 正確辨識千分位、小數與主建物佔比 %）
+ const numFmtByCol = {
+ 4: "#,##0.00", 5: "#,##0", 6: "#,##0.00", 7: "#,##0.00", 8: "#,##0.00",
+ 9: "#,##0", 10: "#,##0", 11: "#,##0.00", 12: "#,##0.00", 13: "#,##0.00",
+ 14: "#,##0.00", 15: "#,##0.00", 16: "#,##0", 17: "0.00%"
+ };
+ for (let rIdx = 1; rIdx <= ws3Rows.length; rIdx++) {
+ Object.entries(numFmtByCol).forEach(([cIdxStr, fmt]) => {
+ const addr = XLSX.utils.encode_cell({ r: rIdx, c: parseInt(cIdxStr, 10) });
+ if (ws3[addr] && ws3[addr].t === "n") ws3[addr].z = fmt;
+ });
+ }
  XLSX.utils.book_append_sheet(wb, ws3, "實登清洗明細");
 
  const filename = `${c.reportDateCompact} ${c.projName}建案分析表.xlsx`;
@@ -1452,13 +2003,17 @@ function exportCsvUnit() {
 
 function exportProjectJson() {
  syncMetaFromInputs();
+ syncStep3ToolbarToState();
  const payload = {
  system: "2026-FGR-PUAS",
- version: "1.3",
+ version: "1.4",
  regulationDate: "115.12.18",
  exportedAt: new Date().toISOString(),
  rawSheets: state.rawSheets,
  projectMeta: state.projectMeta,
+ step3FloorCount: state.step3FloorCount,
+ step3Exclude1F: state.step3Exclude1F,
+ txOverrides: state.txOverrides,
  unitConfigs: state.unitConfigs
  };
  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -1484,26 +2039,26 @@ function applyMetaToInputs() {
 function loadXinHaoDemo() {
  state.rawSheets = {
  cases: [
- { 編號: "1", 建物坐落: "信義區崇德街", 棟及號: "A2-5F號", 建案名稱: "新濠信義", 交易日期: "115/09/07", "總價(萬元)": "1,460", "總面積(坪)": "9.75", "樓別/樓高": "5/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "2", 建物坐落: "信義區崇德街", 棟及號: "A2-6F號", 建案名稱: "新濠信義", 交易日期: "115/09/10", "總價(萬元)": "1,475", "總面積(坪)": "9.75", "樓別/樓高": "6/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "3", 建物坐落: "信義區崇德街", 棟及號: "A6-2F號", 建案名稱: "新濠信義", 交易日期: "115/09/14", "總價(萬元)": "1,545", "總面積(坪)": "10.36", "樓別/樓高": "2/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "4", 建物坐落: "信義區崇德街", 棟及號: "A2-11F號", 建案名稱: "新濠信義", 交易日期: "115/09/18", "總價(萬元)": "1,620", "總面積(坪)": "9.75", "樓別/樓高": "11/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "5", 建物坐落: "信義區崇德街", 棟及號: "A5-9F號", 建案名稱: "新濠信義", 交易日期: "115/09/30", "總價(萬元)": "4,191", "總面積(坪)": "33.95", "樓別/樓高": "9/12", 建物格局: "2房2廳2衛", "車位總價(萬元)": "395", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "6", 建物坐落: "信義區崇德街", 棟及號: "A2-8F號", 建案名稱: "新濠信義", 交易日期: "115/08/04", "總價(萬元)": "1,493", "總面積(坪)": "9.75", "樓別/樓高": "8/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "7", 建物坐落: "信義區崇德街", 棟及號: "A6-3F號", 建案名稱: "新濠信義", 交易日期: "115/08/08", "總價(萬元)": "1,539", "總面積(坪)": "10.36", "樓別/樓高": "3/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "8", 建物坐落: "信義區崇德街", 棟及號: "A5-10F號", 建案名稱: "新濠信義", 交易日期: "115/08/11", "總價(萬元)": "4,231", "總面積(坪)": "33.95", "樓別/樓高": "10/12", 建物格局: "2房2廳2衛", "車位總價(萬元)": "395", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "9", 建物坐落: "信義區崇德街", 棟及號: "A2-10F號", 建案名稱: "新濠信義", 交易日期: "115/08/18", "總價(萬元)": "1,580", "總面積(坪)": "9.75", "樓別/樓高": "10/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "10", 建物坐落: "信義區崇德街", 棟及號: "A7-11F號", 建案名稱: "新濠信義", 交易日期: "115/08/12", "總價(萬元)": "3,212", "總面積(坪)": "20.19", "樓別/樓高": "11/12", 建物格局: "2房2廳1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "11", 建物坐落: "信義區崇德街", 棟及號: "A6-5F號", 建案名稱: "新濠信義", 交易日期: "115/08/14", "總價(萬元)": "1,596", "總面積(坪)": "10.36", "樓別/樓高": "5/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "12", 建物坐落: "信義區崇德街", 棟及號: "A2-9F號", 建案名稱: "新濠信義", 交易日期: "115/08/16", "總價(萬元)": "1,560", "總面積(坪)": "9.75", "樓別/樓高": "9/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "13", 建物坐落: "信義區崇德街", 棟及號: "A2-7F號", 建案名稱: "新濠信義", 交易日期: "115/08/18", "總價(萬元)": "1,470", "總面積(坪)": "9.75", "樓別/樓高": "7/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "14", 建物坐落: "信義區崇德街", 棟及號: "A6-6F號", 建案名稱: "新濠信義", 交易日期: "115/08/19", "總價(萬元)": "1,627", "總面積(坪)": "10.36", "樓別/樓高": "6/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "15", 建物坐落: "信義區崇德街", 棟及號: "A6-4F號", 建案名稱: "新濠信義", 交易日期: "115/08/22", "總價(萬元)": "1,555", "總面積(坪)": "10.36", "樓別/樓高": "4/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "16", 建物坐落: "信義區崇德街", 棟及號: "A5-7F號", 建案名稱: "新濠信義", 交易日期: "115/08/23", "總價(萬元)": "4,081", "總面積(坪)": "33.95", "樓別/樓高": "7/12", 建物格局: "2房2廳2衛", "車位總價(萬元)": "365", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "17", 建物坐落: "信義區崇德街", 棟及號: "A6-10F號", 建案名稱: "新濠信義", 交易日期: "115/08/25", "總價(萬元)": "1,718", "總面積(坪)": "10.36", "樓別/樓高": "10/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "18", 建物坐落: "信義區崇德街", 棟及號: "A1-6F號", 建案名稱: "新濠信義", 交易日期: "115/08/29", "總價(萬元)": "2,872", "總面積(坪)": "19.65", "樓別/樓高": "6/12", 建物格局: "2房2廳1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "19", 建物坐落: "信義區崇德街", 棟及號: "A7-6F號", 建案名稱: "新濠信義", 交易日期: "115/07/24", "總價(萬元)": "2,990", "總面積(坪)": "20.19", "樓別/樓高": "6/12", 建物格局: "2房2廳1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
- { 編號: "20", 建物坐落: "信義區崇德街", 棟及號: "A2-3F號", 建案名稱: "新濠信義", 交易日期: "115/07/27", "總價(萬元)": "1,410", "總面積(坪)": "9.75", "樓別/樓高": "3/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" }
+ { 編號: "1", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-5F號", 建案名稱: "新濠信義", 交易日期: "115/09/07", "總價(萬元)": "1,460", "總面積(坪)": "9.75", "樓別/樓高": "5/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "2", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-6F號", 建案名稱: "新濠信義", 交易日期: "115/09/10", "總價(萬元)": "1,475", "總面積(坪)": "9.75", "樓別/樓高": "6/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "3", "主建物佔比(%)": "63.17%", 建物坐落: "信義區崇德街", 棟及號: "A6-2F號", 建案名稱: "新濠信義", 交易日期: "115/09/14", "總價(萬元)": "1,545", "總面積(坪)": "10.36", "樓別/樓高": "2/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "4", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-11F號", 建案名稱: "新濠信義", 交易日期: "115/09/18", "總價(萬元)": "1,620", "總面積(坪)": "9.75", "樓別/樓高": "11/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "5", "主建物佔比(%)": "58.10%", 建物坐落: "信義區崇德街", 棟及號: "A5-9F號", 建案名稱: "新濠信義", 交易日期: "115/09/30", "總價(萬元)": "4,191", "總面積(坪)": "33.95", "樓別/樓高": "9/12", 建物格局: "2房2廳2衛", "車位總價(萬元)": "395", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "6", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-8F號", 建案名稱: "新濠信義", 交易日期: "115/08/04", "總價(萬元)": "1,493", "總面積(坪)": "9.75", "樓別/樓高": "8/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "7", "主建物佔比(%)": "63.17%", 建物坐落: "信義區崇德街", 棟及號: "A6-3F號", 建案名稱: "新濠信義", 交易日期: "115/08/08", "總價(萬元)": "1,539", "總面積(坪)": "10.36", "樓別/樓高": "3/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "8", "主建物佔比(%)": "58.10%", 建物坐落: "信義區崇德街", 棟及號: "A5-10F號", 建案名稱: "新濠信義", 交易日期: "115/08/11", "總價(萬元)": "4,231", "總面積(坪)": "33.95", "樓別/樓高": "10/12", 建物格局: "2房2廳2衛", "車位總價(萬元)": "395", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "9", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-10F號", 建案名稱: "新濠信義", 交易日期: "115/08/18", "總價(萬元)": "1,580", "總面積(坪)": "9.75", "樓別/樓高": "10/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "10", "主建物佔比(%)": "55.86%", 建物坐落: "信義區崇德街", 棟及號: "A7-11F號", 建案名稱: "新濠信義", 交易日期: "115/08/12", "總價(萬元)": "3,212", "總面積(坪)": "20.19", "樓別/樓高": "11/12", 建物格局: "2房2廳1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "11", "主建物佔比(%)": "63.17%", 建物坐落: "信義區崇德街", 棟及號: "A6-5F號", 建案名稱: "新濠信義", 交易日期: "115/08/14", "總價(萬元)": "1,596", "總面積(坪)": "10.36", "樓別/樓高": "5/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "12", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-9F號", 建案名稱: "新濠信義", 交易日期: "115/08/16", "總價(萬元)": "1,560", "總面積(坪)": "9.75", "樓別/樓高": "9/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "13", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-7F號", 建案名稱: "新濠信義", 交易日期: "115/08/18", "總價(萬元)": "1,470", "總面積(坪)": "9.75", "樓別/樓高": "7/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "14", "主建物佔比(%)": "63.17%", 建物坐落: "信義區崇德街", 棟及號: "A6-6F號", 建案名稱: "新濠信義", 交易日期: "115/08/19", "總價(萬元)": "1,627", "總面積(坪)": "10.36", "樓別/樓高": "6/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "15", "主建物佔比(%)": "63.17%", 建物坐落: "信義區崇德街", 棟及號: "A6-4F號", 建案名稱: "新濠信義", 交易日期: "115/08/22", "總價(萬元)": "1,555", "總面積(坪)": "10.36", "樓別/樓高": "4/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "16", "主建物佔比(%)": "58.10%", 建物坐落: "信義區崇德街", 棟及號: "A5-7F號", 建案名稱: "新濠信義", 交易日期: "115/08/23", "總價(萬元)": "4,081", "總面積(坪)": "33.95", "樓別/樓高": "7/12", 建物格局: "2房2廳2衛", "車位總價(萬元)": "365", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "17", "主建物佔比(%)": "63.17%", 建物坐落: "信義區崇德街", 棟及號: "A6-10F號", 建案名稱: "新濠信義", 交易日期: "115/08/25", "總價(萬元)": "1,718", "總面積(坪)": "10.36", "樓別/樓高": "10/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "18", "主建物佔比(%)": "55.94%", 建物坐落: "信義區崇德街", 棟及號: "A1-6F號", 建案名稱: "新濠信義", 交易日期: "115/08/29", "總價(萬元)": "2,872", "總面積(坪)": "19.65", "樓別/樓高": "6/12", 建物格局: "2房2廳1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "19", "主建物佔比(%)": "55.86%", 建物坐落: "信義區崇德街", 棟及號: "A7-6F號", 建案名稱: "新濠信義", 交易日期: "115/07/24", "總價(萬元)": "2,990", "總面積(坪)": "20.19", "樓別/樓高": "6/12", 建物格局: "2房2廳1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" },
+ { 編號: "20", "主建物佔比(%)": "63.21%", 建物坐落: "信義區崇德街", 棟及號: "A2-3F號", 建案名稱: "新濠信義", 交易日期: "115/07/27", "總價(萬元)": "1,410", "總面積(坪)": "9.75", "樓別/樓高": "3/12", 建物格局: "1房1衛", "車位總價(萬元)": "", 主要用途: "住家用", 解約情形: "", 備註: "" }
  ],
  bldg: [
  { 序號: "1-1", 建物交易面積: "6.16坪", 建物分層: "五層" },
@@ -1623,7 +2178,9 @@ function loadXinHaoDemo() {
  supplyCount: 1,
  score: "",
  passScore: "",
- remark: "1F西側特殊戶，局部降板樓高3.5m，附西側專用庭院，尚無交易揭露。"
+ remark: "1F西側特殊戶，局部降板樓高3.5m，附西側專用庭院，尚無交易揭露。",
+ customFloorRange: true,
+ manualSupply: true
  },
  {
  name: "一樓A2戶",
@@ -1634,14 +2191,20 @@ function loadXinHaoDemo() {
  supplyCount: 1,
  score: "",
  passScore: "",
- remark: "1F東側特殊戶，局部降板樓高3.5m，附北側專用空地，尚無交易揭露。"
+ remark: "1F東側特殊戶，局部降板樓高3.5m，附北側專用空地，尚無交易揭露。",
+ customFloorRange: true,
+ manualSupply: true
  }
  ];
 
+ state.step3FloorCount = 12;
+ state.step3Exclude1F = true;
+ state.txOverrides = {};
  applyMetaToInputs();
+ applyStep3ToolbarFromState();
  document.getElementById("filterProjectName").value = getFirstCaseProjectName(state.rawSheets.cases) || state.projectMeta.projName;
  renderFileTags();
- runDataCleaning(false);
+ runDataCleaning(false, true);
  goToStep(4);
 }
 
@@ -1774,39 +2337,102 @@ function initEvents() {
  el.addEventListener("change", () => computeAndRenderReport());
  });
 
- // 步驟 3 戶型表格操作
+ // 步驟 3 戶型表格與樓層推算操作
  document.getElementById("btnAutoGroupUnits").addEventListener("click", autoBuildUnitConfigsFromTx);
+ document.getElementById("btnMergeSelectedUnits").addEventListener("click", mergeSelectedUnitRows);
+ document.getElementById("btnRecalcByFloors").addEventListener("click", recalcAllUnitsByFloors);
+ document.getElementById("chkExclude1F").addEventListener("change", recalcAllUnitsByFloors);
+ document.getElementById("step3TotalFloors").addEventListener("change", recalcAllUnitsByFloors);
+
  document.getElementById("btnAddUnitRow").addEventListener("click", () => {
  state.unitConfigs.push({
  name: "",
  codes: "",
- floorRange: "",
+ floorRange: "1F",
  areaOverride: "",
  roomType: "",
  supplyCount: 1,
  score: "",
  passScore: "",
- remark: ""
+ remark: "",
+ customFloorRange: true,
+ manualSupply: true
  });
  renderUnitConfigTable();
  computeAndRenderReport();
  });
 
  document.getElementById("unitConfigBody").addEventListener("input", e => {
+ if (e.target.dataset.role === "select-row") return;
  const tr = e.target.closest("tr");
  if (!tr) return;
  const idx = parseInt(tr.dataset.idx, 10);
  const field = e.target.dataset.field;
  if (!field || !state.unitConfigs[idx]) return;
- state.unitConfigs[idx][field] = field === "supplyCount" ? (parseInt(e.target.value, 10) || 0) : e.target.value;
- if (field === "codes") {
- const codes = parseCodeList(e.target.value);
+ const u = state.unitConfigs[idx];
+ u[field] = field === "supplyCount" ? (parseInt(e.target.value, 10) || 0) : e.target.value;
+
+ if (field === "supplyCount") {
+ u.manualSupply = true;
+ e.target.classList.add("input-custom-flag");
+ e.target.title = "手動覆寫之供給戶數，編輯戶別／樓層或全域重算時將保留不覆寫";
+ setStep3ToolbarMsg(`已手動設定「${u.name || "此列"}」供給數為 ${u.supplyCount} 戶（已鎖定保護）。`);
+ } else if (field === "codes" || field === "floorRange") {
+ const codes = parseCodeList(u.codes);
  const validTx = state.cleanedTx.filter(t => !t.excluded);
- const soldCell = tr.children[8];
+ const soldCell = tr.children[9];
  if (soldCell) soldCell.innerHTML = `<strong>${validTx.filter(t => codes.includes(t.unitCode)).length}</strong>`;
+
+ const totalFloors = getEffectiveTotalFloors();
+ const exclude1F = getEffectiveExclude1F();
+ const stdFloorRange = getStdFloorRange(totalFloors, exclude1F);
+
+ if (field === "floorRange") {
+ const trimmedFl = String(u.floorRange || "").trim();
+ u.customFloorRange = Boolean(trimmedFl && trimmedFl !== stdFloorRange && trimmedFl !== "待確認");
+ e.target.classList.toggle("input-custom-flag", u.customFloorRange);
+ e.target.title = u.customFloorRange ? "已標記為自訂樓層區間，全域重算時將保留不覆寫" : "標準全棟樓層區間";
+ }
+
+ // 僅在未手動鎖定供給戶數時，才依樓層區間與戶別數自動重算 supplyCount
+ if (!u.manualSupply) {
+ const newSupply = calcUnitSupplyByFloors(u.codes, u.floorRange, totalFloors, exclude1F);
+ if (newSupply !== null && newSupply >= 0) {
+ u.supplyCount = newSupply;
+ const supInput = tr.querySelector('input[data-field="supplyCount"]');
+ if (supInput) supInput.value = newSupply;
+ }
+ } else {
+ setStep3ToolbarMsg(`「${u.name || "此列"}」之供給戶數已手動鎖定為 ${u.supplyCount} 戶（未自動覆寫）。`);
+ }
  }
  updateSupplyAndMappingChecks();
  computeAndRenderReport();
+ });
+
+ // 稽核附表：行內編輯露臺面積(坪)，即時重算含露臺平均單價與合計／平均列
+ document.querySelector("#outputAuditTable tbody").addEventListener("change", e => {
+ if (e.target.dataset.role !== "terrace-input") return;
+ const tr = e.target.closest("tr");
+ if (!tr) return;
+ const txId = tr.dataset.txId;
+ if (!txId) return;
+ const val = Math.max(0, parseFloat(e.target.value) || 0);
+ if (!state.txOverrides) state.txOverrides = {};
+ if (val > 0) {
+ state.txOverrides[txId] = { ...(state.txOverrides[txId] || {}), terraceArea: val };
+ } else if (state.txOverrides[txId]) {
+ delete state.txOverrides[txId].terraceArea;
+ if (Object.keys(state.txOverrides[txId]).length === 0) delete state.txOverrides[txId];
+ }
+ const tx = state.cleanedTx.find(t => t.id === txId);
+ if (tx) {
+ tx.terraceArea = val;
+ tx.terraceUnitPrice = val > 0 && (tx.pureAreaBldg + val) > 0
+ ? tx.purePrice / (tx.pureAreaBldg + val)
+ : null;
+ }
+ renderReportTables();
  });
 
  document.getElementById("unitConfigBody").addEventListener("click", e => {
@@ -1837,12 +2463,29 @@ function initEvents() {
  const obj = JSON.parse(await file.text());
  if (obj.rawSheets) state.rawSheets = obj.rawSheets;
  if (obj.projectMeta) state.projectMeta = { ...state.projectMeta, ...obj.projectMeta };
- if (obj.unitConfigs) state.unitConfigs = obj.unitConfigs;
+ if (Number.isFinite(obj.step3FloorCount) && obj.step3FloorCount > 0) {
+ state.step3FloorCount = obj.step3FloorCount;
+ } else {
+ state.step3FloorCount = 0;
+ }
+ state.step3Exclude1F = typeof obj.step3Exclude1F === "boolean" ? obj.step3Exclude1F : true;
+ state.txOverrides = (obj.txOverrides && typeof obj.txOverrides === "object") ? obj.txOverrides : {};
+ if (Array.isArray(obj.unitConfigs)) {
+ const tf = state.step3FloorCount || extractTotalFloorsFromTx(obj.rawSheets?.cases || []);
+ state.unitConfigs = obj.unitConfigs.map(u => ({
+ ...u,
+ customFloorRange: (u.customFloorRange !== undefined)
+ ? Boolean(u.customFloorRange)
+ : !isStdFloorRangeValue(u.floorRange, tf),
+ manualSupply: Boolean(u.manualSupply)
+ }));
+ }
  state.loadedFiles = [`專案檔：${file.name}`];
  applyMetaToInputs();
+ applyStep3ToolbarFromState();
  document.getElementById("filterProjectName").value = state.projectMeta.projName || getFirstCaseProjectName(state.rawSheets.cases);
  renderFileTags();
- runDataCleaning(false);
+ runDataCleaning(false, state.step3FloorCount > 0);
  goToStep(4);
  } catch (err) {
  alert("JSON 專案檔格式錯誤，無法載入：" + err.message);

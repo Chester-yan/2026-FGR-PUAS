@@ -273,12 +273,27 @@
  <div class="card-header">
  <div>
  <h2>步驟 3｜戶型交叉重構、供給量設定與工學評分</h2>
- <p class="card-desc">依據各層平面圖將實價登錄之戶別代號合併為標準戶型（以逗號分隔，如 <code>A2,A6</code>），設定各戶型總供給戶數、實質房型判定（如降級為 1+1 房）與《住宅房型檢核系統》分數，並可新增無交易之特殊戶／一樓戶／合併戶。</p>
+ <p class="card-desc">依據各層平面圖將實價登錄戶別合併為標準戶型（如 <code>A2,A6</code>）；樓層分佈支援多區間與跳層排除（如 <code>3～5F、15F</code> 或 <code>2～12F(不含4F)</code>）。自訂樓層或手動修改之供給戶數將自動鎖定保護，不被全域重算覆寫。</p>
  </div>
  <div class="btn-group">
+ <button id="btnMergeSelectedUnits" class="btn btn-secondary" type="button">合併勾選戶型</button>
  <button id="btnAutoGroupUnits" class="btn btn-secondary" type="button">依實登戶別自動重組</button>
  <button id="btnAddUnitRow" class="btn btn-accent" type="button">＋ 新增戶型 / 特殊戶</button>
  </div>
+ </div>
+
+ <div class="unit-toolbar">
+ <div class="unit-toolbar-group">
+ <label for="step3TotalFloors">地上總層數（依實登 <code>樓別/樓高</code> 自動帶入）</label>
+ <input id="step3TotalFloors" type="number" min="1" step="1" class="input-compact" placeholder="例：12" />
+ <span class="toolbar-unit">F</span>
+ </div>
+ <label class="chk-item">
+ <input id="chkExclude1F" type="checkbox" checked />
+ <span>剔除一樓（1F 店面／公設／獨立特殊戶，標準層從 2F 起算）</span>
+ </label>
+ <button id="btnRecalcByFloors" class="btn btn-ghost" type="button">依樓層總數重算各戶型供給數</button>
+ <span id="step3ToolbarMsg" class="toolbar-msg" aria-live="polite"></span>
  </div>
 
  <div id="unmappedAlert" class="inline-alert hidden"></div>
@@ -287,6 +302,7 @@
  <table class="edit-table" id="unitConfigTable">
  <thead>
  <tr>
+ <th style="width:40px;text-align:center;" title="勾選欲合併的相近坪數戶型">選取</th>
  <th style="min-width:110px;">戶型名稱</th>
  <th style="min-width:110px;">對應實登戶別<br><small>(逗號分隔)</small></th>
  <th style="min-width:95px;">樓層分佈</th>
@@ -392,29 +408,34 @@
  <div id="tabAudit" class="tab-panel">
  <div class="section-print-title">三、實價登錄純化清洗稽核明細</div>
  <div class="table-wrap">
- <table class="report-table" id="outputAuditTable">
+ <table class="report-table audit-detail-table" id="outputAuditTable">
  <thead>
  <tr>
  <th>編號</th>
- <th>狀態</th>
- <th>棟及號</th>
- <th>歸屬戶型</th>
+ <th>戶型代碼</th>
+ <th>戶別棟號</th>
  <th>交易日期</th>
- <th class="num">含車總價(萬)</th>
- <th class="num">車位總價(萬)</th>
- <th class="num">車位面積(坪)</th>
- <th class="num">純房屋總價(萬)</th>
- <th class="num">建物明細純面積(坪)</th>
- <th class="num">案件列表純面積(坪)</th>
- <th class="num">面積差(坪)</th>
- <th class="num">純房屋單價(萬/坪)</th>
- <th>新版分流</th>
- <th>備註</th>
+ <th class="num">總登記面積<br>(坪)</th>
+ <th class="num">總價<br>(含車,萬元)</th>
+ <th class="num">實登單價<br>(萬/坪)</th>
+ <th class="num">露臺面積<br>(坪)</th>
+ <th class="num">含露臺平均單價<br>(萬/坪)</th>
+ <th class="num">車位數</th>
+ <th class="num">車位總價<br>(萬元)</th>
+ <th class="num">車位面積<br>(坪)</th>
+ <th class="num">建物面積<br>(扣車,坪)</th>
+ <th class="num">主建物<br>(坪)</th>
+ <th class="num">陽台<br>(坪)</th>
+ <th class="num">共有部分<br>(坪)</th>
+ <th class="num">純房屋總價<br>(萬元)</th>
+ <th class="num">主建物佔比</th>
+ <th>備註與特殊格局說明</th>
  </tr>
  </thead>
  <tbody></tbody>
  </table>
  </div>
+ <div class="methodology-footnote" id="auditFootnote"></div>
  </div>
 
  <div class="card-footer-bar mt-16 no-print">
