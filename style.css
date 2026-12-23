@@ -554,7 +554,8 @@ input[type="checkbox"] {
  background: var(--espresso);
  color: var(--cream);
  font-weight: 600;
- text-align: left;
+ text-align: center;
+ vertical-align: middle;
  padding: 9px 7px;
  border-bottom: 2px solid var(--caramel);
  white-space: normal;
@@ -568,7 +569,12 @@ input[type="checkbox"] {
 .report-table td {
  padding: 8px 10px;
  border-bottom: 1px solid var(--border);
+ text-align: center;
  vertical-align: middle;
+}
+
+.data-table td.remark-col {
+ text-align: left;
 }
 
 .data-table tbody tr:nth-child(even),
@@ -582,7 +588,7 @@ input[type="checkbox"] {
 }
 
 .num {
- text-align: right !important;
+ text-align: center !important;
  font-variant-numeric: tabular-nums;
 }
 
@@ -731,6 +737,8 @@ input[type="checkbox"] {
 
 .compare-table td {
  white-space: pre-line;
+ text-align: center;
+ vertical-align: middle;
 }
 
 /* ---------- 16:9 免水平捲動自適應表格配置 ---------- */
@@ -759,26 +767,28 @@ input[type="checkbox"] {
 
 .unit-report-table td.remark-col {
  min-width: 0;
+ text-align: left;
+ vertical-align: middle;
  white-space: normal;
  font-size: 11.5px;
  line-height: 1.42;
 }
 
-#outputUnitTable th:nth-child(1)  { width: 6.5%; }
-#outputUnitTable th:nth-child(2)  { width: 5.0%; }
-#outputUnitTable th:nth-child(3)  { width: 7.5%; }
-#outputUnitTable th:nth-child(4)  { width: 6.0%; }
-#outputUnitTable th:nth-child(5)  { width: 6.0%; }
-#outputUnitTable th:nth-child(6)  { width: 7.5%; }
-#outputUnitTable th:nth-child(7)  { width: 4.5%; }
-#outputUnitTable th:nth-child(8)  { width: 5.8%; }
-#outputUnitTable th:nth-child(9)  { width: 4.8%; }
-#outputUnitTable th:nth-child(10) { width: 6.5%; }
-#outputUnitTable th:nth-child(11) { width: 4.5%; }
-#outputUnitTable th:nth-child(12) { width: 6.5%; }
-#outputUnitTable th:nth-child(13) { width: 6.5%; }
-#outputUnitTable th:nth-child(14) { width: 5.4%; }
-#outputUnitTable th:nth-child(15) { width: 17.0%; }
+#outputUnitTable th:nth-child(1)  { width: 6.94%; }
+#outputUnitTable th:nth-child(2)  { width: 5.20%; }
+#outputUnitTable th:nth-child(3)  { width: 6.94%; }
+#outputUnitTable th:nth-child(4)  { width: 6.36%; }
+#outputUnitTable th:nth-child(5)  { width: 5.78%; }
+#outputUnitTable th:nth-child(6)  { width: 6.94%; }
+#outputUnitTable th:nth-child(7)  { width: 4.62%; }
+#outputUnitTable th:nth-child(8)  { width: 5.78%; }
+#outputUnitTable th:nth-child(9)  { width: 5.20%; }
+#outputUnitTable th:nth-child(10) { width: 6.36%; }
+#outputUnitTable th:nth-child(11) { width: 4.62%; }
+#outputUnitTable th:nth-child(12) { width: 6.36%; }
+#outputUnitTable th:nth-child(13) { width: 6.36%; }
+#outputUnitTable th:nth-child(14) { width: 5.78%; }
+#outputUnitTable th:nth-child(15) { width: 16.76%; }
 
 .total-row td {
  background: #EFE0CE !important;
@@ -907,7 +917,7 @@ input[type="checkbox"] {
   min-width: 0;
   padding: 3px 3px !important;
   font-size: 11px !important;
-  text-align: right;
+  text-align: center;
   background: var(--surface) !important;
 }
 
@@ -930,30 +940,32 @@ input[type="checkbox"] {
 
 .audit-detail-table td.remark-col {
   min-width: 0;
+  text-align: left;
+  vertical-align: middle;
   white-space: normal;
   font-size: 11px;
   line-height: 1.4;
 }
 
-#outputAuditTable th:nth-child(1)  { width: 3.5%; }
-#outputAuditTable th:nth-child(2)  { width: 3.7%; }
-#outputAuditTable th:nth-child(3)  { width: 5.2%; }
-#outputAuditTable th:nth-child(4)  { width: 6.0%; }
-#outputAuditTable th:nth-child(5)  { width: 4.9%; }
-#outputAuditTable th:nth-child(6)  { width: 5.5%; }
-#outputAuditTable th:nth-child(7)  { width: 4.9%; }
-#outputAuditTable th:nth-child(8)  { width: 4.6%; }
-#outputAuditTable th:nth-child(9)  { width: 5.5%; }
-#outputAuditTable th:nth-child(10) { width: 3.4%; }
-#outputAuditTable th:nth-child(11) { width: 4.9%; }
-#outputAuditTable th:nth-child(12) { width: 4.6%; }
-#outputAuditTable th:nth-child(13) { width: 5.2%; }
-#outputAuditTable th:nth-child(14) { width: 4.4%; }
-#outputAuditTable th:nth-child(15) { width: 4.0%; }
-#outputAuditTable th:nth-child(16) { width: 4.6%; }
-#outputAuditTable th:nth-child(17) { width: 5.5%; }
-#outputAuditTable th:nth-child(18) { width: 4.4%; }
-#outputAuditTable th:nth-child(19) { width: 15.2%; }
+#outputAuditTable th:nth-child(1)  { width: 3.33%; }
+#outputAuditTable th:nth-child(2)  { width: 4.44%; }
+#outputAuditTable th:nth-child(3)  { width: 5.56%; }
+#outputAuditTable th:nth-child(4)  { width: 6.11%; }
+#outputAuditTable th:nth-child(5)  { width: 5.00%; }
+#outputAuditTable th:nth-child(6)  { width: 5.56%; }
+#outputAuditTable th:nth-child(7)  { width: 5.00%; }
+#outputAuditTable th:nth-child(8)  { width: 4.44%; }
+#outputAuditTable th:nth-child(9)  { width: 5.56%; }
+#outputAuditTable th:nth-child(10) { width: 3.33%; }
+#outputAuditTable th:nth-child(11) { width: 5.00%; }
+#outputAuditTable th:nth-child(12) { width: 4.44%; }
+#outputAuditTable th:nth-child(13) { width: 5.56%; }
+#outputAuditTable th:nth-child(14) { width: 4.44%; }
+#outputAuditTable th:nth-child(15) { width: 3.89%; }
+#outputAuditTable th:nth-child(16) { width: 4.44%; }
+#outputAuditTable th:nth-child(17) { width: 5.56%; }
+#outputAuditTable th:nth-child(18) { width: 4.44%; }
+#outputAuditTable th:nth-child(19) { width: 13.90%; }
 
 /* 僅在較小平板／手機螢幕才恢復最小寬度橫向滑動，避免擠成單字直排 */
 @media (max-width: 1180px) {

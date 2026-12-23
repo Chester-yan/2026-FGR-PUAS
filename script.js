@@ -852,7 +852,7 @@ function renderCleanedPreview() {
  <td class="num">${diffText}</td>
  <td class="num"><strong>${formatDec(unitUsed)}</strong></td>
  <td>${segBadge}</td>
- <td>${escapeHtml(t.remark || "—")}</td>
+ <td class="remark-col">${escapeHtml(t.remark || "—")}</td>
  </tr>
  `;
  }).join("");
@@ -965,9 +965,15 @@ function parse591LejuText(text) {
  if (ratioM) setVal("projParkingRatio", "projParkingRatio", ratioM[1].replace(/\s+/g, ""), "車戶比");
  }
 
- // 基地地址
- m = t.match(/(?:基地地址|建案地址|地址)[：:\s]*([^\n]{4,35})/);
- if (m) setVal("projLocation", "projLocation", m[1].trim(), "地段環境");
+ // 基地地址（自動過濾 591 / 樂居複製貼上時混入的「查看地圖>」「導航」等按鈕文字）
+ m = t.match(/(?:基地地址|建案地址|地址)[：:\s]*([^\n]{4,45})/);
+ if (m) {
+ const cleanAddr = m[1]
+ .replace(/\s*[>＞»›↗→]*\s*(?:查看地圖|開啟地圖|看地圖|地圖導航|路線規劃|導航|街景|地圖)\s*[>＞»›↗→]*\s*/g, "")
+ .replace(/[>＞»›↗→]+$/g, "")
+ .trim();
+ if (cleanAddr) setVal("projLocation", "projLocation", cleanAddr, "地段環境");
+ }
 
  const msgEl = document.getElementById("parseResultMsg");
  if (hits.length) {
@@ -1575,7 +1581,7 @@ function renderReportTables() {
  const t = c.totals;
  document.getElementById("summaryKpiGrid").innerHTML = `
  <div class="kpi-card">
- <div class="kpi-label">總戶數 / 已售</div>
+ <div class="kpi-label">已售 / 總戶數</div>
  <div class="kpi-value">${t.totalSold} / ${t.totalUnits} 戶</div>
  <div class="kpi-sub">剩餘 ${Math.max(0, t.totalUnits - t.totalSold)} 戶待售</div>
  </div>
@@ -1637,6 +1643,14 @@ function renderReportTables() {
  </tr>
  `).join("");
 
+ const sumSupplyUnits = c.unitRows.reduce((s, r) => s + (parseInt(r.supply, 10) || 0), 0);
+ const supplySharePct = t.totalUnits > 0 ? ((sumSupplyUnits / t.totalUnits) * 100).toFixed(2) + "%" : "—";
+ const supplyRatioDisplay = t.totalUnits > 0 ? `${sumSupplyUnits}/${t.totalUnits}戶` : `${sumSupplyUnits}/—`;
+ const unassignedUnits = t.totalUnits > 0 ? t.totalUnits - sumSupplyUnits : 0;
+ const unassignedNote = unassignedUnits > 0
+ ? `（已知配置${sumSupplyUnits}戶，尚有${unassignedUnits}戶未配置戶型，請比對圖面）`
+ : (unassignedUnits < 0 ? `（注意：已配置${sumSupplyUnits}戶超過總戶數${t.totalUnits}戶，請複查）` : "");
+
  const totalRowHtml = `
  <tr class="total-row">
  <td>全案總計</td>
@@ -1651,9 +1665,9 @@ function renderReportTables() {
  <td class="num nowrap-cell">${formatDec(t.totalMonthlyUnits, 2)} 戶/月</td>
  <td class="num">${t.months}</td>
  <td class="num">${(t.totalDepletSpeed * 100).toFixed(2)}% / 月</td>
- <td class="num">${t.totalUnits > 0 ? ((c.unitRows.reduce((s, r) => s + r.supply, 0) / t.totalUnits) * 100).toFixed(2) + "%" : "—"}</td>
- <td class="num">${t.totalUnits}/${t.totalUnits}戶</td>
- <td class="remark-col">${t.totalUnits}戶純住宅。累計有效已售${t.totalSold}戶、餘${Math.max(0, t.totalUnits - t.totalSold)}戶；面積加權純單價 ${t.weightedAvgUnit !== null ? t.weightedAvgUnit.toFixed(2) : "—"} 萬/坪。</td>
+ <td class="num">${supplySharePct}</td>
+ <td class="num">${supplyRatioDisplay}</td>
+ <td class="remark-col">${t.totalUnits}戶純住宅${unassignedNote}。累計有效已售${t.totalSold}戶、餘${Math.max(0, t.totalUnits - t.totalSold)}戶；面積加權純單價 ${t.weightedAvgUnit !== null ? t.weightedAvgUnit.toFixed(2) : "—"} 萬/坪。</td>
  </tr>
  `;
  unitBody.innerHTML = rowsHtml + totalRowHtml;
@@ -1848,14 +1862,19 @@ function buildUnitExportRows(c) {
  const t = c.totals;
  const sumSupply = c.unitRows.reduce((s, r) => s + (parseInt(r.supply, 10) || 0), 0);
  const supplyShareText = t.totalUnits > 0 ? `${((sumSupply / t.totalUnits) * 100).toFixed(2)}%` : "—";
+ const supplyRatioText = t.totalUnits > 0 ? `${sumSupply}/${t.totalUnits}戶` : `${sumSupply}/—`;
+ const unassigned = t.totalUnits > 0 ? t.totalUnits - sumSupply : 0;
+ const unassignedNote = unassigned > 0
+ ? `（已知配置${sumSupply}戶，尚有${unassigned}戶未配置戶型，請比對圖面）`
+ : (unassigned < 0 ? `（注意：已配置${sumSupply}戶超過總戶數${t.totalUnits}戶，請複查）` : "");
  rows.push([
  "全案總計", "—", t.overallAreaRange, "—",
  t.overallAvgUnit !== null ? `${formatDec(t.overallAvgUnit)} 萬` : "—",
  t.overallPriceRange, "—", `${t.totalSold}/${t.totalUnits}`,
  `${(t.totalSoldRate * 100).toFixed(2)}%`, `${formatDec(t.totalMonthlyUnits, 2)} 戶/月`,
  t.months, `${(t.totalDepletSpeed * 100).toFixed(2)}% / 月`, supplyShareText,
- `${t.totalUnits}/${t.totalUnits}戶`,
- `${t.totalUnits}戶純住宅。累計已售${t.totalSold}戶、餘${Math.max(0, t.totalUnits - t.totalSold)}戶；加權純均價${t.weightedAvgUnit !== null ? formatDec(t.weightedAvgUnit) : "—"}萬/坪。`
+ supplyRatioText,
+ `${t.totalUnits}戶純住宅${unassignedNote}。累計已售${t.totalSold}戶、餘${Math.max(0, t.totalUnits - t.totalSold)}戶；加權純均價${t.weightedAvgUnit !== null ? formatDec(t.weightedAvgUnit) : "—"}萬/坪。`
  ]);
  }
  return rows;
@@ -1907,7 +1926,7 @@ function calcExcelRowHeight(rowValues, colWidths, fontSize = 9, minH = 22, lineH
  });
  if (lines > maxLines) maxLines = lines;
  });
- return Math.max(minH, Math.round((maxLines * lineH * scale + pad) * 10) / 10);
+ return Math.ceil(Math.max(minH, maxLines * lineH * scale + pad));
 }
 
 function applyExcelPrintSetup(ws, landscape = true, fitHeight = 1) {
@@ -1993,12 +2012,12 @@ function exportExcelReportFallbackXlsx(c) {
 
  const ws2Rows = buildUnitExportRows(c);
  const ws2 = XLSX.utils.aoa_to_sheet([UNIT_EXPORT_HEADERS, ...ws2Rows]);
- ws2["!cols"] = [10, 8, 12, 9.5, 9.5, 11.5, 7, 10, 8, 10.5, 7.5, 11, 13.5, 9.5, 27.5].map(wch => ({ wch }));
+ ws2["!cols"] = [12, 9, 12, 11, 10, 12, 8, 10, 9, 11, 8, 11, 11, 10, 29].map(wch => ({ wch }));
  XLSX.utils.book_append_sheet(wb, ws2, "建案房型分析");
 
  const { auditHeaders, ws3Rows } = buildAuditExportPayload();
  const ws3 = XLSX.utils.aoa_to_sheet([auditHeaders.map(h => h.replace(/\n/g, "")), ...ws3Rows]);
- ws3["!cols"] = [6.5, 6.5, 9, 10.5, 8.5, 9.5, 8.5, 8, 9.5, 6, 8.5, 8, 9, 7.5, 7, 8, 9.5, 7.5, 24].map(wch => ({ wch }));
+ ws3["!cols"] = [6, 8, 10, 11, 9, 10, 9, 8, 10, 6, 9, 8, 10, 8, 7, 8, 10, 8, 25].map(wch => ({ wch }));
  XLSX.utils.book_append_sheet(wb, ws3, "實登清洗明細");
 
  XLSX.writeFile(wb, `${c.reportDateCompact} ${c.projName}建案分析表.xlsx`);
@@ -2067,20 +2086,21 @@ async function exportExcelReport() {
  else if (vals[0] === "全案去化速度" && typeof v === "number") cell.numFmt = "0.00000";
  }
  });
- row.height = calcExcelRowHeight(vals, w1, isHeader ? 10 : 9.5, isHeader ? 26 : 21, 14.5, 8);
+ row.height = calcExcelRowHeight(vals, w1, isHeader ? 10 : 9.5, isHeader ? 26 : 23, 15, 8);
  });
  applyExcelPrintSetup(ws1, false, 1);
 
- // ---------------- Sheet 2: 建案房型分析 (15 欄，總寬 165.0，適配 16:9 螢幕免橫向捲動) ----------------
- const w2 = [10, 8, 12, 9.5, 9.5, 11.5, 7, 10, 8, 10.5, 7.5, 11, 13.5, 9.5, 27.5];
+ // ---------------- Sheet 2: 建案房型分析 (15 欄整數欄寬，總寬 173，適配 125% 16:9 筆電) ----------------
+ const w2 = [12, 9, 12, 11, 10, 12, 8, 10, 9, 11, 8, 11, 11, 10, 29];
  const ws2 = wb.addWorksheet("建案房型分析", {
  views: [{ state: "frozen", ySplit: 1, showGridLines: true }]
  });
  ws2.columns = w2.map(width => ({ width }));
 
  const ws2BodyRows = buildUnitExportRows(c);
- const ws2RightCols = new Set([4, 6, 7, 8, 9, 10, 11, 12, 13]);
  const ws2All = [UNIT_EXPORT_HEADERS, ...ws2BodyRows];
+ const s2SumSupply = c.unitRows.reduce((s, r) => s + (parseInt(r.supply, 10) || 0), 0);
+ const s2SupplyMismatch = c.totals.totalUnits > 0 && s2SumSupply !== c.totals.totalUnits;
 
  ws2All.forEach((vals, rIdx) => {
  const row = ws2.addRow(vals);
@@ -2095,12 +2115,12 @@ async function exportExcelReport() {
  cell.border = headerBorder;
  cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
  } else if (isTotal) {
- const pctWarn = cIdx === 12 && v !== "100.00%" && v !== "—";
- cell.fill = makeFill(pctWarn ? T.warnBg : T.totalBg);
- cell.font = makeFont(9, true, pctWarn ? T.chestnut : T.espresso);
+ const warnCell = s2SupplyMismatch && (cIdx === 12 || cIdx === 13);
+ cell.fill = makeFill(warnCell ? T.warnBg : T.totalBg);
+ cell.font = makeFont(9, true, warnCell ? T.chestnut : T.espresso);
  cell.border = totalBorder;
  cell.alignment = {
- horizontal: cIdx === 14 ? "left" : (ws2RightCols.has(cIdx) ? "right" : "center"),
+ horizontal: cIdx === 14 ? "left" : "center",
  vertical: "middle",
  wrapText: true
  };
@@ -2110,20 +2130,20 @@ async function exportExcelReport() {
  cell.font = makeFont(9, cIdx === 0, T.espresso);
  cell.border = bodyBorder;
  cell.alignment = {
- horizontal: cIdx === 14 ? "left" : (ws2RightCols.has(cIdx) ? "right" : "center"),
+ horizontal: cIdx === 14 ? "left" : "center",
  vertical: "middle",
  wrapText: true
  };
  if (cIdx === 10 && typeof v === "number") cell.numFmt = "0.00";
  }
  });
- row.height = calcExcelRowHeight(vals, w2, 9, isHeader ? 34 : (isTotal ? 32 : 26), 14, 10);
+ row.height = calcExcelRowHeight(vals, w2, 9, isHeader ? 52 : (isTotal ? 52 : 38), 14, 10);
  });
  ws2.autoFilter = { from: { row: 1, column: 1 }, to: { row: ws2All.length, column: 15 } };
  applyExcelPrintSetup(ws2, true, 1);
 
- // ---------------- Sheet 3: 實登清洗明細 (19 欄，總寬 171.5，適配 16:9 螢幕免橫向捲動) ----------------
- const w3 = [6.5, 6.5, 9, 10.5, 8.5, 9.5, 8.5, 8, 9.5, 6, 8.5, 8, 9, 7.5, 7, 8, 9.5, 7.5, 24];
+ // ---------------- Sheet 3: 實登清洗明細 (19 欄整數欄寬，總寬 180，適配 125% 16:9 筆電) ----------------
+ const w3 = [6, 8, 10, 11, 9, 10, 9, 8, 10, 6, 9, 8, 10, 8, 7, 8, 10, 8, 25];
  const ws3 = wb.addWorksheet("實登清洗明細", {
  views: [{ state: "frozen", ySplit: 1, showGridLines: true }]
  });
@@ -2156,7 +2176,7 @@ async function exportExcelReport() {
  cell.font = makeFont(9, true, T.espresso);
  cell.border = totalBorder;
  cell.alignment = {
- horizontal: cIdx === 18 ? "left" : (cIdx >= 4 ? "right" : "center"),
+ horizontal: cIdx === 18 ? "left" : "center",
  vertical: "middle",
  wrapText: true
  };
@@ -2171,14 +2191,14 @@ async function exportExcelReport() {
  );
  cell.border = bodyBorder;
  cell.alignment = {
- horizontal: cIdx === 18 ? "left" : (cIdx >= 4 ? "right" : "center"),
+ horizontal: cIdx === 18 ? "left" : "center",
  vertical: "middle",
  wrapText: true
  };
  if (numFmtByCol[cIdx] && typeof v === "number") cell.numFmt = numFmtByCol[cIdx];
  }
  });
- row.height = calcExcelRowHeight(vals, w3, 9, isHeader ? 34 : (isTotal ? 36 : 20), 13.5, 8);
+ row.height = calcExcelRowHeight(vals, w3, 9, isHeader ? 62 : (isTotal ? 76 : 35), 14, 8);
  });
  if (auditStats.rows.length > 0) {
  ws3.autoFilter = { from: { row: 1, column: 1 }, to: { row: auditStats.rows.length + 1, column: 19 } };
@@ -2233,7 +2253,7 @@ function exportProjectJson() {
  syncStep3ToolbarToState();
  const payload = {
  system: "2026-FGR-PUAS",
- version: "1.5",
+ version: "1.6",
  regulationDate: "115.12.18",
  exportedAt: new Date().toISOString(),
  rawSheets: state.rawSheets,
