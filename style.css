@@ -457,10 +457,19 @@ textarea:focus {
  box-shadow: 0 0 0 3px var(--caramel-light);
 }
 
-input:read-only {
+/* 僅針對文字／數值／日期等可編輯欄位套用唯讀樣式，避免 CSS :read-only 誤套用至 checkbox 導致出現 🚫 游標 */
+input[type="text"]:read-only,
+input[type="number"]:read-only,
+input[type="date"]:read-only,
+textarea:read-only {
  background: var(--cream-soft);
  color: var(--espresso-soft);
  cursor: not-allowed;
+}
+
+input[type="checkbox"] {
+ cursor: pointer;
+ accent-color: var(--chestnut);
 }
 
 .checkbox-row {
@@ -591,6 +600,18 @@ input:read-only {
  padding: 5px 7px;
  font-size: 12.5px;
  background: var(--surface);
+}
+
+.edit-table input[type="checkbox"] {
+ width: 15px;
+ height: 15px;
+ padding: 0;
+ vertical-align: middle;
+ cursor: pointer;
+}
+
+.nowrap-cell {
+ white-space: nowrap;
 }
 
 /* Badges */

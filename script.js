@@ -1473,7 +1473,7 @@ function computeAndRenderReport() {
  soldRate,
  soldRateText: `${(soldRate * 100).toFixed(2)}%`,
  monthlyUnits,
- monthlyUnitsText: sold > 0 ? Number(monthlyUnits.toFixed(6)).toString() : "0",
+ monthlyUnitsText: `${formatDec(monthlyUnits, 2)} 戶/月`,
  salesMonthsText: sold > 0 ? String(months) : "—",
  depletSpeed,
  depletSpeedText: `${(depletSpeed * 100).toFixed(2)}% / 月`,
@@ -1628,7 +1628,7 @@ function renderReportTables() {
  <td class="num">${escapeHtml(r.scoreDisplay)}</td>
  <td class="num">${escapeHtml(r.qtyText)}</td>
  <td class="num">${escapeHtml(r.soldRateText)}</td>
- <td class="num">${escapeHtml(r.monthlyUnitsText)}</td>
+ <td class="num nowrap-cell">${escapeHtml(r.monthlyUnitsText)}</td>
  <td class="num">${escapeHtml(r.salesMonthsText)}</td>
  <td class="num">${escapeHtml(r.depletSpeedText)}</td>
  <td class="num">${escapeHtml(r.unitShareText)}</td>
@@ -1648,7 +1648,7 @@ function renderReportTables() {
  <td class="num">—</td>
  <td class="num">${t.totalSold}/${t.totalUnits}</td>
  <td class="num">${(t.totalSoldRate * 100).toFixed(2)}%</td>
- <td class="num">${t.totalMonthlyUnits.toFixed(4)}</td>
+ <td class="num nowrap-cell">${formatDec(t.totalMonthlyUnits, 2)} 戶/月</td>
  <td class="num">${t.months}</td>
  <td class="num">${(t.totalDepletSpeed * 100).toFixed(2)}% / 月</td>
  <td class="num">${t.totalUnits > 0 ? ((c.unitRows.reduce((s, r) => s + r.supply, 0) / t.totalUnits) * 100).toFixed(2) + "%" : "—"}</td>
@@ -1840,7 +1840,7 @@ function buildUnitExportRows(c) {
  const rows = c.unitRows.map(r => [
  r.name, r.floorRange, r.areaText, r.roomType, r.avgUnitText,
  r.priceRangeText, r.scoreDisplay, r.qtyText, r.soldRateText,
- r.sold > 0 ? Number(r.monthlyUnits.toFixed(6)) : 0,
+ r.monthlyUnitsText,
  r.sold > 0 ? c.totals.months : "—",
  r.depletSpeedText, r.unitShareText, r.ratioText, r.remark
  ]);
@@ -1850,7 +1850,7 @@ function buildUnitExportRows(c) {
  "全案總計", "—", t.overallAreaRange, "—",
  t.overallAvgUnit !== null ? `${formatDec(t.overallAvgUnit)} 萬` : "—",
  t.overallPriceRange, "—", `${t.totalSold}/${t.totalUnits}`,
- `${(t.totalSoldRate * 100).toFixed(2)}%`, Number(t.totalMonthlyUnits.toFixed(6)),
+ `${(t.totalSoldRate * 100).toFixed(2)}%`, `${formatDec(t.totalMonthlyUnits, 2)} 戶/月`,
  t.months, `${(t.totalDepletSpeed * 100).toFixed(2)}% / 月`, "100.00%",
  `${t.totalUnits}/${t.totalUnits}戶`,
  `${t.totalUnits}戶純住宅。累計已售${t.totalSold}戶、餘${Math.max(0, t.totalUnits - t.totalSold)}戶；加權純均價${t.weightedAvgUnit !== null ? formatDec(t.weightedAvgUnit) : "—"}萬/坪。`
@@ -1883,7 +1883,7 @@ function exportExcelReport() {
  const ws2 = XLSX.utils.aoa_to_sheet([UNIT_EXPORT_HEADERS, ...ws2Rows]);
  ws2["!cols"] = [
  { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 14 }, { wch: 12 },
- { wch: 18 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 12 },
+ { wch: 18 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 14 },
  { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 52 }
  ];
  XLSX.utils.book_append_sheet(wb, ws2, "建案房型分析");
