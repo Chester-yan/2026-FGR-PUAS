@@ -57,7 +57,7 @@ body {
 }
 
 .header-inner {
- max-width: 1420px;
+ max-width: min(98vw, 1800px);
  margin: 0 auto;
  display: flex;
  align-items: center;
@@ -108,7 +108,7 @@ body {
 }
 
 .stepper-inner {
- max-width: 1420px;
+ max-width: min(98vw, 1800px);
  margin: 0 auto;
  padding: 12px 24px;
  display: flex;
@@ -164,7 +164,7 @@ body {
 
 /* ---------- Layout & Cards ---------- */
 .container {
- max-width: 1420px;
+ max-width: min(98vw, 1800px);
  width: 100%;
  margin: 22px auto 40px;
  padding: 0 24px;
@@ -183,7 +183,7 @@ body {
  background: var(--surface);
  border: 1px solid var(--border);
  border-radius: var(--radius);
- padding: 22px 24px;
+ padding: 20px 18px;
  margin-bottom: 20px;
  box-shadow: var(--shadow-sm);
 }
@@ -555,9 +555,12 @@ input[type="checkbox"] {
  color: var(--cream);
  font-weight: 600;
  text-align: left;
- padding: 10px 10px;
+ padding: 9px 7px;
  border-bottom: 2px solid var(--caramel);
- white-space: nowrap;
+ white-space: normal;
+ line-height: 1.32;
+ word-break: break-word;
+ overflow-wrap: anywhere;
 }
 
 .data-table td,
@@ -611,7 +614,7 @@ input[type="checkbox"] {
 }
 
 .nowrap-cell {
- white-space: nowrap;
+ white-space: normal;
 }
 
 /* Badges */
@@ -730,12 +733,52 @@ input[type="checkbox"] {
  white-space: pre-line;
 }
 
-.unit-report-table td.remark-col {
- min-width: 240px;
- white-space: normal;
- font-size: 12px;
- line-height: 1.45;
+/* ---------- 16:9 免水平捲動自適應表格配置 ---------- */
+.unit-report-table,
+.audit-detail-table {
+ table-layout: fixed;
+ width: 100%;
 }
+
+.unit-report-table {
+ font-size: 12px;
+}
+
+.unit-report-table th,
+.unit-report-table td {
+ padding: 7px 5px;
+ white-space: normal;
+ word-break: break-word;
+ overflow-wrap: anywhere;
+ line-height: 1.38;
+}
+
+.unit-report-table th {
+ text-align: center;
+}
+
+.unit-report-table td.remark-col {
+ min-width: 0;
+ white-space: normal;
+ font-size: 11.5px;
+ line-height: 1.42;
+}
+
+#outputUnitTable th:nth-child(1)  { width: 6.5%; }
+#outputUnitTable th:nth-child(2)  { width: 5.0%; }
+#outputUnitTable th:nth-child(3)  { width: 7.5%; }
+#outputUnitTable th:nth-child(4)  { width: 6.0%; }
+#outputUnitTable th:nth-child(5)  { width: 6.0%; }
+#outputUnitTable th:nth-child(6)  { width: 7.5%; }
+#outputUnitTable th:nth-child(7)  { width: 4.5%; }
+#outputUnitTable th:nth-child(8)  { width: 5.8%; }
+#outputUnitTable th:nth-child(9)  { width: 4.8%; }
+#outputUnitTable th:nth-child(10) { width: 6.5%; }
+#outputUnitTable th:nth-child(11) { width: 4.5%; }
+#outputUnitTable th:nth-child(12) { width: 6.5%; }
+#outputUnitTable th:nth-child(13) { width: 6.5%; }
+#outputUnitTable th:nth-child(14) { width: 5.4%; }
+#outputUnitTable th:nth-child(15) { width: 17.0%; }
 
 .total-row td {
  background: #EFE0CE !important;
@@ -860,26 +903,62 @@ input[type="checkbox"] {
 }
 
 .input-terrace {
-  width: 72px !important;
-  padding: 3px 6px !important;
-  font-size: 12.5px !important;
+  width: 100% !important;
+  min-width: 0;
+  padding: 3px 3px !important;
+  font-size: 11px !important;
   text-align: right;
   background: var(--surface) !important;
 }
 
-.audit-detail-table td.remark-col {
-  min-width: 200px;
+.audit-detail-table {
+  font-size: 11.2px;
+}
+
+.audit-detail-table th,
+.audit-detail-table td {
+  padding: 6px 3.5px;
   white-space: normal;
-  font-size: 12px;
-  line-height: 1.45;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .audit-detail-table th {
   text-align: center;
 }
 
-.audit-detail-table td {
-  white-space: nowrap;
+.audit-detail-table td.remark-col {
+  min-width: 0;
+  white-space: normal;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+#outputAuditTable th:nth-child(1)  { width: 3.5%; }
+#outputAuditTable th:nth-child(2)  { width: 3.7%; }
+#outputAuditTable th:nth-child(3)  { width: 5.2%; }
+#outputAuditTable th:nth-child(4)  { width: 6.0%; }
+#outputAuditTable th:nth-child(5)  { width: 4.9%; }
+#outputAuditTable th:nth-child(6)  { width: 5.5%; }
+#outputAuditTable th:nth-child(7)  { width: 4.9%; }
+#outputAuditTable th:nth-child(8)  { width: 4.6%; }
+#outputAuditTable th:nth-child(9)  { width: 5.5%; }
+#outputAuditTable th:nth-child(10) { width: 3.4%; }
+#outputAuditTable th:nth-child(11) { width: 4.9%; }
+#outputAuditTable th:nth-child(12) { width: 4.6%; }
+#outputAuditTable th:nth-child(13) { width: 5.2%; }
+#outputAuditTable th:nth-child(14) { width: 4.4%; }
+#outputAuditTable th:nth-child(15) { width: 4.0%; }
+#outputAuditTable th:nth-child(16) { width: 4.6%; }
+#outputAuditTable th:nth-child(17) { width: 5.5%; }
+#outputAuditTable th:nth-child(18) { width: 4.4%; }
+#outputAuditTable th:nth-child(19) { width: 15.2%; }
+
+/* 僅在較小平板／手機螢幕才恢復最小寬度橫向滑動，避免擠成單字直排 */
+@media (max-width: 1180px) {
+  .unit-report-table { min-width: 1100px; }
+  .audit-detail-table { min-width: 1180px; }
 }
 
 .cell-badge-mini {

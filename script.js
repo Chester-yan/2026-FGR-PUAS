@@ -1846,12 +1846,14 @@ function buildUnitExportRows(c) {
  ]);
  if (includeTotal) {
  const t = c.totals;
+ const sumSupply = c.unitRows.reduce((s, r) => s + (parseInt(r.supply, 10) || 0), 0);
+ const supplyShareText = t.totalUnits > 0 ? `${((sumSupply / t.totalUnits) * 100).toFixed(2)}%` : "—";
  rows.push([
  "全案總計", "—", t.overallAreaRange, "—",
  t.overallAvgUnit !== null ? `${formatDec(t.overallAvgUnit)} 萬` : "—",
  t.overallPriceRange, "—", `${t.totalSold}/${t.totalUnits}`,
  `${(t.totalSoldRate * 100).toFixed(2)}%`, `${formatDec(t.totalMonthlyUnits, 2)} 戶/月`,
- t.months, `${(t.totalDepletSpeed * 100).toFixed(2)}% / 月`, "100.00%",
+ t.months, `${(t.totalDepletSpeed * 100).toFixed(2)}% / 月`, supplyShareText,
  `${t.totalUnits}/${t.totalUnits}戶`,
  `${t.totalUnits}戶純住宅。累計已售${t.totalSold}戶、餘${Math.max(0, t.totalUnits - t.totalSold)}戶；加權純均價${t.weightedAvgUnit !== null ? formatDec(t.weightedAvgUnit) : "—"}萬/坪。`
  ]);
@@ -1866,35 +1868,70 @@ const UNIT_EXPORT_HEADERS = [
  "備註（個別戶別銷售狀態）"
 ];
 
-function exportExcelReport() {
- const c = state.lastComputed;
- if (!c) return;
+// Excel 樣式與 16:9 自動換行／列高計算工具（對齊 2026-FGR-PUAS 咖啡棕米色票）
+const EXCEL_THEME = {
+ fontName: "微軟正黑體",
+ espresso: "FF4B2E2B",
+ caramel: "FFC08552",
+ chestnut: "FF8C5A3C",
+ cream: "FFFFF8F0",
+ creamSoft: "FFFAF1E6",
+ totalBg: "FFEFE0CE",
+ warnBg: "FFFDF3E2",
+ exclBg: "FFF6ECEA",
+ exclText: "FF8C6B67",
+ border: "FFE5D3BF",
+ borderStrong: "FFC9AE94",
+ white: "FFFFFFFF"
+};
 
- const wb = XLSX.utils.book_new();
+function estimateExcelDisplayWidth(text) {
+ let w = 0;
+ for (const ch of String(text ?? "")) {
+ w += ch.charCodeAt(0) > 127 ? 2.05 : 1.05;
+ }
+ return w;
+}
 
- // Sheet 1: 區域建案比較表
- const ws1Data = [["評估項目", c.projName], ...c.compareRows];
- const ws1 = XLSX.utils.aoa_to_sheet(ws1Data);
- ws1["!cols"] = [{ wch: 18 }, { wch: 32 }];
- XLSX.utils.book_append_sheet(wb, ws1, "區域建案比較表");
+function calcExcelRowHeight(rowValues, colWidths, fontSize = 9, minH = 22, lineH = 13.5, pad = 8) {
+ let maxLines = 1;
+ const scale = fontSize / 9;
+ colWidths.forEach((cw, idx) => {
+ const raw = rowValues[idx];
+ if (raw === null || raw === undefined || raw === "") return;
+ const str = String(raw);
+ const usable = Math.max(3.5, (cw - 1.2) / scale);
+ let lines = 0;
+ str.split("\n").forEach(part => {
+ lines += Math.max(1, Math.ceil(estimateExcelDisplayWidth(part) / usable));
+ });
+ if (lines > maxLines) maxLines = lines;
+ });
+ return Math.max(minH, Math.round((maxLines * lineH * scale + pad) * 10) / 10);
+}
 
- // Sheet 2: 建案房型分析
- const ws2Rows = buildUnitExportRows(c);
- const ws2 = XLSX.utils.aoa_to_sheet([UNIT_EXPORT_HEADERS, ...ws2Rows]);
- ws2["!cols"] = [
- { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 14 }, { wch: 12 },
- { wch: 18 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 14 },
- { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 52 }
- ];
- XLSX.utils.book_append_sheet(wb, ws2, "建案房型分析");
+function applyExcelPrintSetup(ws, landscape = true, fitHeight = 1) {
+ ws.pageSetup = {
+ orientation: landscape ? "landscape" : "portrait",
+ paperSize: 9,
+ fitToPage: true,
+ fitToWidth: 1,
+ fitToHeight: fitHeight,
+ margins: { left: 0.25, right: 0.25, top: 0.35, bottom: 0.35, header: 0.15, footer: 0.15 }
+ };
+ ws.pageSetup.printTitlesRow = "1:1";
+ if (ws.views && ws.views.length) {
+ ws.views[0].showGridLines = true;
+ }
+}
 
- // Sheet 3: 實登清洗明細（19 欄標準格式 + 合計／平均列）
+function buildAuditExportPayload() {
  const auditHeaders = [
- "編號", "戶型代碼", "戶別棟號", "交易日期", "總登記面積(坪)",
- "總價(含車,萬元)", "實登單價(萬/坪)", "露臺面積(坪)", "含露臺平均單價(萬/坪)",
- "車位數", "車位總價(萬元)", "車位面積(坪)", "建物面積(扣車,坪)",
- "主建物(坪)", "陽台(坪)", "共有部分(坪)", "純房屋總價(萬元)",
- "主建物佔比", "備註與特殊格局說明"
+ "編號", "戶型\n代碼", "戶別\n棟號", "交易\n日期", "總登記\n面積(坪)",
+ "總價\n(含車,萬元)", "實登單價\n(萬/坪)", "露臺\n面積(坪)", "含露臺平均\n單價(萬/坪)",
+ "車位\n數", "車位總價\n(萬元)", "車位\n面積(坪)", "建物面積\n(扣車,坪)",
+ "主建物\n(坪)", "陽台\n(坪)", "共有部分\n(坪)", "純房屋總價\n(萬元)",
+ "主建物\n佔比", "備註與特殊格局說明"
  ];
  const auditStats = buildAuditTableData();
  const ws3Rows = auditStats.rows.map(r => {
@@ -1924,10 +1961,10 @@ function exportExcelReport() {
  if (auditStats.rows.length > 0) {
  const s = auditStats.summary;
  ws3Rows.push([
- "合計 / 平均",
+ "合計 /\n平均",
  "—",
  `有效 ${s.validCount} 戶`,
- s.dateRangeText,
+ String(s.dateRangeText || "").replace(" ～ ", "\n～ "),
  Number(s.sumTotalArea.toFixed(2)),
  Math.round(s.sumTotalPrice),
  s.avgRegUnitPrice !== null ? Number(s.avgRegUnitPrice.toFixed(2)) : "",
@@ -1945,29 +1982,219 @@ function exportExcelReport() {
  s.summaryNote
  ]);
  }
- const ws3 = XLSX.utils.aoa_to_sheet([auditHeaders, ...ws3Rows]);
- ws3["!cols"] = [
- { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 15 },
- { wch: 15 }, { wch: 15 }, { wch: 13 }, { wch: 18 }, { wch: 9 },
- { wch: 14 }, { wch: 13 }, { wch: 16 }, { wch: 12 }, { wch: 11 },
- { wch: 13 }, { wch: 15 }, { wch: 12 }, { wch: 48 }
- ];
- // 套用數值與百分比格式（確保 Excel 正確辨識千分位、小數與主建物佔比 %）
+ return { auditHeaders, auditStats, ws3Rows };
+}
+
+function exportExcelReportFallbackXlsx(c) {
+ const wb = XLSX.utils.book_new();
+ const ws1 = XLSX.utils.aoa_to_sheet([["評估項目", c.projName], ...c.compareRows]);
+ ws1["!cols"] = [{ wch: 20 }, { wch: 42 }];
+ XLSX.utils.book_append_sheet(wb, ws1, "區域建案比較表");
+
+ const ws2Rows = buildUnitExportRows(c);
+ const ws2 = XLSX.utils.aoa_to_sheet([UNIT_EXPORT_HEADERS, ...ws2Rows]);
+ ws2["!cols"] = [10, 8, 12, 9.5, 9.5, 11.5, 7, 10, 8, 10.5, 7.5, 11, 13.5, 9.5, 27.5].map(wch => ({ wch }));
+ XLSX.utils.book_append_sheet(wb, ws2, "建案房型分析");
+
+ const { auditHeaders, ws3Rows } = buildAuditExportPayload();
+ const ws3 = XLSX.utils.aoa_to_sheet([auditHeaders.map(h => h.replace(/\n/g, "")), ...ws3Rows]);
+ ws3["!cols"] = [6.5, 6.5, 9, 10.5, 8.5, 9.5, 8.5, 8, 9.5, 6, 8.5, 8, 9, 7.5, 7, 8, 9.5, 7.5, 24].map(wch => ({ wch }));
+ XLSX.utils.book_append_sheet(wb, ws3, "實登清洗明細");
+
+ XLSX.writeFile(wb, `${c.reportDateCompact} ${c.projName}建案分析表.xlsx`);
+}
+
+async function exportExcelReport() {
+ const c = state.lastComputed;
+ if (!c) return;
+
+ // 若離線或 CDN 未載入 ExcelJS，自動退回 SheetJS 匯出以免按鈕失效
+ if (typeof ExcelJS === "undefined") {
+ exportExcelReportFallbackXlsx(c);
+ return;
+ }
+
+ const T = EXCEL_THEME;
+ const thinBorder = { style: "thin", color: { argb: T.border } };
+ const strongBorder = { style: "thin", color: { argb: T.borderStrong } };
+ const caramelMed = { style: "medium", color: { argb: T.caramel } };
+ const chestnutMed = { style: "medium", color: { argb: T.chestnut } };
+
+ const headerBorder = { left: thinBorder, right: thinBorder, top: strongBorder, bottom: caramelMed };
+ const bodyBorder = { left: thinBorder, right: thinBorder, top: thinBorder, bottom: thinBorder };
+ const labelBorder = { left: thinBorder, right: strongBorder, top: thinBorder, bottom: thinBorder };
+ const totalBorder = { left: thinBorder, right: thinBorder, top: chestnutMed, bottom: chestnutMed };
+
+ const makeFill = argb => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
+ const makeFont = (size, bold, color, strike = false) => ({
+ name: T.fontName, size, bold, color: { argb: color }, strike
+ });
+
+ const wb = new ExcelJS.Workbook();
+ wb.creator = "2026-FGR-PUAS";
+ wb.created = new Date();
+
+ // ---------------- Sheet 1: 區域建案比較表 (2 欄，總寬 62) ----------------
+ const w1 = [20, 42];
+ const ws1 = wb.addWorksheet("區域建案比較表", {
+ views: [{ state: "frozen", ySplit: 1, showGridLines: true }]
+ });
+ ws1.columns = w1.map(width => ({ width }));
+
+ const s1Header = ["評估項目", c.projName];
+ const s1BoldItems = new Set(["總戶數", "已售戶數", "全案去化率", "全案去化速度", "每坪單價", "總價帶", "豪宅/剛需"]);
+ const ws1Data = [s1Header, ...c.compareRows];
+
+ ws1Data.forEach((vals, rIdx) => {
+ const row = ws1.addRow(vals);
+ const isHeader = rIdx === 0;
+ vals.forEach((v, cIdx) => {
+ const cell = row.getCell(cIdx + 1);
+ cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+ if (isHeader) {
+ cell.fill = makeFill(T.espresso);
+ cell.font = makeFont(10, true, T.cream);
+ cell.border = headerBorder;
+ } else if (cIdx === 0) {
+ cell.fill = makeFill(T.creamSoft);
+ cell.font = makeFont(9.5, true, T.chestnut);
+ cell.border = labelBorder;
+ } else {
+ cell.fill = makeFill(rIdx % 2 === 0 ? T.cream : T.white);
+ cell.font = makeFont(9, s1BoldItems.has(vals[0]), T.espresso);
+ cell.border = bodyBorder;
+ if (vals[0] === "已售戶數" && typeof v === "number") cell.numFmt = "#,##0";
+ else if (vals[0] === "全案去化速度" && typeof v === "number") cell.numFmt = "0.00000";
+ }
+ });
+ row.height = calcExcelRowHeight(vals, w1, isHeader ? 10 : 9.5, isHeader ? 26 : 21, 14.5, 8);
+ });
+ applyExcelPrintSetup(ws1, false, 1);
+
+ // ---------------- Sheet 2: 建案房型分析 (15 欄，總寬 165.0，適配 16:9 螢幕免橫向捲動) ----------------
+ const w2 = [10, 8, 12, 9.5, 9.5, 11.5, 7, 10, 8, 10.5, 7.5, 11, 13.5, 9.5, 27.5];
+ const ws2 = wb.addWorksheet("建案房型分析", {
+ views: [{ state: "frozen", ySplit: 1, showGridLines: true }]
+ });
+ ws2.columns = w2.map(width => ({ width }));
+
+ const ws2BodyRows = buildUnitExportRows(c);
+ const ws2RightCols = new Set([4, 6, 7, 8, 9, 10, 11, 12, 13]);
+ const ws2All = [UNIT_EXPORT_HEADERS, ...ws2BodyRows];
+
+ ws2All.forEach((vals, rIdx) => {
+ const row = ws2.addRow(vals);
+ const isHeader = rIdx === 0;
+ const isTotal = !isHeader && String(vals[0] || "").trim() === "全案總計";
+
+ vals.forEach((v, cIdx) => {
+ const cell = row.getCell(cIdx + 1);
+ if (isHeader) {
+ cell.fill = makeFill(T.espresso);
+ cell.font = makeFont(9, true, T.cream);
+ cell.border = headerBorder;
+ cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+ } else if (isTotal) {
+ const pctWarn = cIdx === 12 && v !== "100.00%" && v !== "—";
+ cell.fill = makeFill(pctWarn ? T.warnBg : T.totalBg);
+ cell.font = makeFont(9, true, pctWarn ? T.chestnut : T.espresso);
+ cell.border = totalBorder;
+ cell.alignment = {
+ horizontal: cIdx === 14 ? "left" : (ws2RightCols.has(cIdx) ? "right" : "center"),
+ vertical: "middle",
+ wrapText: true
+ };
+ if (cIdx === 10 && typeof v === "number") cell.numFmt = "0.00";
+ } else {
+ cell.fill = makeFill(rIdx % 2 === 0 ? T.cream : T.white);
+ cell.font = makeFont(9, cIdx === 0, T.espresso);
+ cell.border = bodyBorder;
+ cell.alignment = {
+ horizontal: cIdx === 14 ? "left" : (ws2RightCols.has(cIdx) ? "right" : "center"),
+ vertical: "middle",
+ wrapText: true
+ };
+ if (cIdx === 10 && typeof v === "number") cell.numFmt = "0.00";
+ }
+ });
+ row.height = calcExcelRowHeight(vals, w2, 9, isHeader ? 34 : (isTotal ? 32 : 26), 14, 10);
+ });
+ ws2.autoFilter = { from: { row: 1, column: 1 }, to: { row: ws2All.length, column: 15 } };
+ applyExcelPrintSetup(ws2, true, 1);
+
+ // ---------------- Sheet 3: 實登清洗明細 (19 欄，總寬 171.5，適配 16:9 螢幕免橫向捲動) ----------------
+ const w3 = [6.5, 6.5, 9, 10.5, 8.5, 9.5, 8.5, 8, 9.5, 6, 8.5, 8, 9, 7.5, 7, 8, 9.5, 7.5, 24];
+ const ws3 = wb.addWorksheet("實登清洗明細", {
+ views: [{ state: "frozen", ySplit: 1, showGridLines: true }]
+ });
+ ws3.columns = w3.map(width => ({ width }));
+
+ const { auditHeaders, auditStats, ws3Rows } = buildAuditExportPayload();
  const numFmtByCol = {
  4: "#,##0.00", 5: "#,##0", 6: "#,##0.00", 7: "#,##0.00", 8: "#,##0.00",
  9: "#,##0", 10: "#,##0", 11: "#,##0.00", 12: "#,##0.00", 13: "#,##0.00",
  14: "#,##0.00", 15: "#,##0.00", 16: "#,##0", 17: "0.00%"
  };
- for (let rIdx = 1; rIdx <= ws3Rows.length; rIdx++) {
- Object.entries(numFmtByCol).forEach(([cIdxStr, fmt]) => {
- const addr = XLSX.utils.encode_cell({ r: rIdx, c: parseInt(cIdxStr, 10) });
- if (ws3[addr] && ws3[addr].t === "n") ws3[addr].z = fmt;
- });
- }
- XLSX.utils.book_append_sheet(wb, ws3, "實登清洗明細");
+ const boldDataCols = new Set([1, 6, 12, 16]);
+ const ws3All = [auditHeaders, ...ws3Rows];
 
- const filename = `${c.reportDateCompact} ${c.projName}建案分析表.xlsx`;
- XLSX.writeFile(wb, filename);
+ ws3All.forEach((vals, rIdx) => {
+ const row = ws3.addRow(vals);
+ const isHeader = rIdx === 0;
+ const isTotal = auditStats.rows.length > 0 && rIdx === ws3All.length - 1;
+ const isExcluded = !isHeader && !isTotal && auditStats.rows[rIdx - 1]?.tx?.excluded;
+
+ vals.forEach((v, cIdx) => {
+ const cell = row.getCell(cIdx + 1);
+ if (isHeader) {
+ cell.fill = makeFill(T.espresso);
+ cell.font = makeFont(9, true, T.cream);
+ cell.border = headerBorder;
+ cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+ } else if (isTotal) {
+ cell.fill = makeFill(T.totalBg);
+ cell.font = makeFont(9, true, T.espresso);
+ cell.border = totalBorder;
+ cell.alignment = {
+ horizontal: cIdx === 18 ? "left" : (cIdx >= 4 ? "right" : "center"),
+ vertical: "middle",
+ wrapText: true
+ };
+ if (numFmtByCol[cIdx] && typeof v === "number") cell.numFmt = numFmtByCol[cIdx];
+ } else {
+ cell.fill = makeFill(isExcluded ? T.exclBg : (rIdx % 2 === 0 ? T.cream : T.white));
+ cell.font = makeFont(
+ 9,
+ boldDataCols.has(cIdx) && !isExcluded,
+ isExcluded ? T.exclText : T.espresso,
+ Boolean(isExcluded)
+ );
+ cell.border = bodyBorder;
+ cell.alignment = {
+ horizontal: cIdx === 18 ? "left" : (cIdx >= 4 ? "right" : "center"),
+ vertical: "middle",
+ wrapText: true
+ };
+ if (numFmtByCol[cIdx] && typeof v === "number") cell.numFmt = numFmtByCol[cIdx];
+ }
+ });
+ row.height = calcExcelRowHeight(vals, w3, 9, isHeader ? 34 : (isTotal ? 36 : 20), 13.5, 8);
+ });
+ if (auditStats.rows.length > 0) {
+ ws3.autoFilter = { from: { row: 1, column: 1 }, to: { row: auditStats.rows.length + 1, column: 19 } };
+ }
+ applyExcelPrintSetup(ws3, true, 1);
+
+ const buffer = await wb.xlsx.writeBuffer();
+ const blob = new Blob([buffer], {
+ type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+ });
+ const url = URL.createObjectURL(blob);
+ const a = document.createElement("a");
+ a.href = url;
+ a.download = `${c.reportDateCompact} ${c.projName}建案分析表.xlsx`;
+ a.click();
+ URL.revokeObjectURL(url);
 }
 
 function downloadCsv(rows, filename) {
@@ -2006,7 +2233,7 @@ function exportProjectJson() {
  syncStep3ToolbarToState();
  const payload = {
  system: "2026-FGR-PUAS",
- version: "1.4",
+ version: "1.5",
  regulationDate: "115.12.18",
  exportedAt: new Date().toISOString(),
  rawSheets: state.rawSheets,
@@ -2447,7 +2674,20 @@ function initEvents() {
  document.getElementById("btnGenerateReport").addEventListener("click", () => goToStep(4));
 
  // 匯出與頂部操作按鈕
- document.getElementById("btnExportXlsx").addEventListener("click", exportExcelReport);
+ document.getElementById("btnExportXlsx").addEventListener("click", async e => {
+ const btn = e.currentTarget;
+ const origText = btn.textContent;
+ try {
+ btn.disabled = true;
+ btn.textContent = "匯出 Excel 中...";
+ await exportExcelReport();
+ } catch (err) {
+ alert("Excel 匯出失敗：" + (err?.message || err));
+ } finally {
+ btn.disabled = false;
+ btn.textContent = origText;
+ }
+ });
  document.getElementById("btnExportCsvCompare").addEventListener("click", exportCsvCompare);
  document.getElementById("btnExportCsvUnit").addEventListener("click", exportCsvUnit);
  document.getElementById("btnPrintReport").addEventListener("click", () => window.print());
